@@ -40,6 +40,21 @@ using OptimizationBase.FastClosures
     return Tp <: Number ? promote_type(Tu, Tp) : Tu
 end
 
+# Σᵢ conj(λᵢ) cᵢ, like `dot`, without the terms whose weight λᵢ is zero. Multiplying such a
+# term by zero instead makes the Hessian NaN when the constraint's derivative is infinite at
+# θ, as for √x at 0, with forward-mode backends; a reverse pass still multiplies the zero
+# adjoint by the infinite derivative. The loop avoids broadcasting, which ReverseDiff's nested
+# Hessians do not support here, and `findall`, which Enzyme 0.13 differentiates into a wrong
+# Hessian here. The sum starts from a term, so `c` may have an abstract element type.
+function _weighted_constraints(λ, c)
+    all(!iszero, λ) && return dot(λ, c)
+    s = zero(conj(first(λ)) * first(c))
+    for i in eachindex(λ, c)
+        iszero(λ[i]) || (s += conj(λ[i]) * c[i])
+    end
+    return s
+end
+
 # Σᵢ λᵢ cᵢ(θ, p), the Lagrangian at objective weight σ = 0. `lag_h` differentiates it on its
 # own at σ = 0, so that the objective, which may be undefined at θ, is not evaluated.
 function _constraint_lagrangian(f::OptimizationFunction{true}, num_cons)
@@ -47,14 +62,14 @@ function _constraint_lagrangian(f::OptimizationFunction{true}, num_cons)
         function (θ, λ, p)
             c = zeros(eltype(θ), num_cons)
             f.cons(c, θ, p)
-            return dot(λ, c)
+            return _weighted_constraints(λ, c)
         end
     end
 end
 
 function _constraint_lagrangian(f::OptimizationFunction{false}, num_cons)
     return let f = f
-        (θ, λ, p) -> dot(λ, f.cons(θ, p))
+        (θ, λ, p) -> _weighted_constraints(λ, f.cons(θ, p))
     end
 end
 
@@ -268,7 +283,7 @@ function instantiate_function(
             function (θ, σ, λ, p)
                 c = zeros(eltype(θ), num_cons)
                 f.cons(c, θ, p)
-                return σ * f.f(θ, p) + dot(λ, c)
+                return σ * f.f(θ, p) + _weighted_constraints(λ, c)
             end
         end
     else
@@ -654,7 +669,7 @@ function instantiate_function(
 
     lagrangian = if f.cons !== nothing
         let f = f
-            (θ, σ, λ, p) -> σ * f.f(θ, p) + dot(λ, f.cons(θ, p))
+            (θ, σ, λ, p) -> σ * f.f(θ, p) + _weighted_constraints(λ, f.cons(θ, p))
         end
     else
         nothing

@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "..", "despecialize_common.jl"))
 using Enzyme
 using ADTypes: ADTypes, AutoSparse
 using DifferentiationInterface: SecondOrder
-using SparseArrays: nonzeros, sparse
+using SparseArrays: SparseMatrixCSC, nonzeros, sparse
 
 const ENZYME_REVERSE = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Reverse))
 
@@ -13,6 +13,16 @@ const ENZYME_REVERSE = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Re
 # the stored upper-triangle entries column by column. These agree when, as for the Rosenbrock
 # problem below, every entry of the Hessian is stored.
 packed(H) = [H[i, j] for i in axes(H, 1) for j in 1:i]
+
+# The coordinates of `lag_h`'s vector form, as solvers read them from `lag_hess_prototype`:
+# those of `lag_hess_structure` for a sparse prototype, the lower triangle row by row otherwise.
+function vector_coordinates(fi, n)
+    S = fi.lag_hess_prototype
+    S isa SparseMatrixCSC && return collect(zip(OptimizationBase.lag_hess_structure(S)...))
+    return [(i, j) for i in 1:n for j in 1:i]
+end
+lag_hess_output(fi, n) = fi.lag_hess_prototype isa SparseMatrixCSC ?
+    similar(fi.lag_hess_prototype, Float64) : zeros(n, n)
 
 function check_rosenbrock(ad)
     of = OptimizationFunction{true}(rosenbrock, ad; cons = rosenbrock_cons!)
@@ -80,6 +90,76 @@ function check_pattern_growth(ad)
     return nothing
 end
 
+# A constraint with weight zero is left out of the Lagrangian rather than multiplied by zero, so
+# that its infinite derivative at θ, here of √x₂ at 0, does not make the Hessian NaN with a
+# forward-mode backend. (A reverse pass still multiplies the zero adjoint by it; Enzyme's rule
+# for `sqrt` happens to give a finite Hessian here either way, so it would not test this.)
+# The out-of-place constraints have an abstract element type, which `dot` accepted.
+function check_zero_weight(ad)
+    obj(x, p) = x[1]^2 + 2x[2]^2
+    cons!(res, x, p) = (res[1] = p[1] * x[1]^2; res[2] = sqrt(x[2]); nothing)
+    of = OptimizationFunction{true}(obj, ad; cons = cons!)
+    fi = OptimizationBase.instantiate_function(of, [0.5, 0.5], ad, [1.0], 2; lag_h = true)
+    x = [0.5, 0.0]
+    λ = [1.0, 0.0]
+    coords = vector_coordinates(fi, 2)
+    for σ in (0.0, 1.0), p in (nothing, [2.0])
+        expected = σ * [2 0; 0 4] + [2 * something(p, [1.0])[1] 0; 0 0]
+        H = lag_hess_output(fi, 2)
+        h = fill(NaN, length(coords))
+        if p === nothing
+            fi.lag_h(H, x, σ, λ)
+            fi.lag_h(h, x, σ, λ)
+        else
+            fi.lag_h(H, x, σ, λ, p)
+            fi.lag_h(h, x, σ, λ, p)
+        end
+        @test Matrix(H) ≈ expected
+        @test h ≈ [expected[i, j] for (i, j) in coords]
+    end
+    cons_any(x, p) = Any[p[1] * x[1]^2, sqrt(x[2])]
+    of_oop = OptimizationFunction{false}(obj, ad; cons = cons_any)
+    fi_oop = OptimizationBase.instantiate_function(of_oop, [0.5, 0.5], ad, [1.0], 2; lag_h = true)
+    for σ in (0.0, 1.0)
+        @test Matrix(fi_oop.lag_h(x, σ, λ)) ≈ σ * [2 0; 0 4] + [2 0; 0 0]
+    end
+    return nothing
+end
+
+# The vector form of a sparse `lag_h` writes the upper triangle in CSC order, which here differs
+# from row order: (1, 3) comes after (2, 2). A dense prototype, from a known pattern given as a
+# dense matrix, gets the dense lower triangle row by row, with its zero (3, 2) entry. The
+# Hessian entries are distinct.
+function check_packing_order(ad)
+    obj(x, p) = log(x[1]) + p[2] * x[3]^2
+    function cons!(res, x, p)
+        res[1] = p[1] * x[1]^2 + x[1] * x[2]
+        res[2] = x[2]^3 + x[1] * x[3]
+        return nothing
+    end
+    x = [0.5, 0.7, 0.3]
+    p = [1.0, 1.0]
+    σ = 2.0
+    λ = [3.0, -0.5]
+    of = OptimizationFunction{true}(obj, ad; cons = cons!)
+    fi = OptimizationBase.instantiate_function(of, copy(x), ad, p, 2; lag_h = true)
+    # [-8 + 6, 3, -0.5 * 6 * 0.7, -0.5, 2 * 2] at (1, 1), (1, 2), (2, 2), (1, 3), (3, 3)
+    expected = if fi.lag_hess_prototype isa SparseMatrixCSC
+        @test collect(zip(OptimizationBase.lag_hess_structure(fi.lag_hess_prototype)...)) ==
+            [(1, 1), (1, 2), (2, 2), (1, 3), (3, 3)]
+        [-2.0, 3.0, -2.1, -0.5, 4.0]
+    else
+        [-2.0, 3.0, -2.1, -0.5, 0.0, 4.0]
+    end
+    h = fill(NaN, length(expected))
+    fi.lag_h(h, x, σ, λ)
+    @test h ≈ expected
+    h = fill(NaN, length(expected))
+    fi.lag_h(h, x, σ, λ, p)
+    @test h ≈ expected
+    return nothing
+end
+
 # A larger problem with a sparse Lagrangian Hessian and constraints written as a loop.
 function check_clnlbeam(ad, N)
     h = 1 / N
@@ -141,6 +221,15 @@ function check_pattern_check_inputs()
         @test H ≈ [-6 0; 0 0]
         fi.lag_h(H, x, 1.0, [3.0], [2.0])
         @test H ≈ [2log(2) + 12 0; 0 2]
+        # the vector form follows the prototype, which a dense known pattern makes dense
+        coords = vector_coordinates(fi, 2)
+        @test coords == (name == "known, dense Bool" ? [(1, 1), (2, 1), (2, 2)] : [(1, 1), (2, 2)])
+        h = fill(NaN, length(coords))
+        fi.lag_h(h, x, 1.0, [3.0], [2.0])
+        @test h ≈ [[2log(2) + 12 0; 0 2][i, j] for (i, j) in coords]
+        h = fill(NaN, length(coords))
+        fi.lag_h(h, x, 1.0, [3.0])
+        @test h ≈ [[6 0; 0 2][i, j] for (i, j) in coords]
     end
     # a check at σ = 0 leaves out the objective, so σ ≠ 0 with the same `p` checks again
     obj_branch(x, p) = p[] ? x[1] * x[2] : x[1]^2
@@ -173,7 +262,18 @@ end
     @testset "$name" for (name, ad) in backends
         check_rosenbrock(ad)
         check_clnlbeam(ad, 5)
+        forward = ad isa AutoForwardDiff || (ad isa AutoSparse && ad.dense_ad isa AutoForwardDiff)
+        forward && check_zero_weight(ad)
         ad isa AutoSparse && check_pattern_growth(ad)
+        ad isa AutoSparse && check_packing_order(ad)
     end
     @testset "sparse pattern check inputs" check_pattern_check_inputs()
+    @testset "packing order, known dense pattern" check_packing_order(
+        AutoSparse(
+            AutoForwardDiff();
+            sparsity_detector = ADTypes.KnownHessianSparsityDetector(
+                Bool[1 1 1; 1 1 0; 1 0 1]
+            )
+        )
+    )
 end

@@ -36,6 +36,23 @@ function structural_pattern(A::SparseMatrixCSC)
 end
 structural_pattern(A::AbstractMatrix) = SparseArrays.sparse(map(!iszero, A))
 
+# The vector form of a sparse `lag_h`: for a sparse `H`, its entries at the coordinates of
+# `lag_hess_structure`. A known sparsity pattern given as a dense matrix makes
+# `lag_hess_prototype` and `H` dense; solvers then declare the whole triangle, so the dense
+# lower triangle is written row by row.
+function _pack_lag_hess!(h, H::SparseMatrixCSC)
+    rows, cols, vals = findnz(H)
+    k = 0
+    for (i, j, v) in zip(rows, cols, vals)
+        if i <= j
+            k += 1
+            h[k] = v
+        end
+    end
+    return
+end
+_pack_lag_hess!(h, H::AbstractMatrix) = _pack_lower_triangle!(h, H)
+
 function lag_hess_pattern_guard(lagrangian, x, num_cons, soadtype, lag_prep, p)
     return LagHessPatternGuard(
         lagrangian, copy(x), ones(eltype(x), num_cons), ADTypes.sparsity_detector(soadtype),
@@ -246,9 +263,9 @@ function instantiate_function(
             c = zeros(eltype(θ), num_cons)
             f.cons(c, θ, p)
             if !iszero(σ)
-                return σ * f.f(θ, p) + dot(λ, c)
+                return σ * f.f(θ, p) + _weighted_constraints(λ, c)
             else
-                return dot(λ, c)
+                return _weighted_constraints(λ, c)
             end
         end
     end
@@ -399,14 +416,7 @@ function instantiate_function(
             H = hessian(
                 lagrangian, lag_prep, soadtype, θ, Constant(σ), Constant(λ), Constant(p)
             )
-            k = 0
-            rows, cols, _ = findnz(H)
-            for (i, j) in zip(rows, cols)
-                if i <= j
-                    k += 1
-                    h[k] = H[i, j]
-                end
-            end
+            _pack_lag_hess!(h, H)
             return
         end
 
@@ -425,14 +435,7 @@ function instantiate_function(
                     lagrangian, lag_prep, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
                 )
-                k = 0
-                rows, cols, _ = findnz(H)
-                for (i, j) in zip(rows, cols)
-                    if i <= j
-                        k += 1
-                        h[k] = H[i, j]
-                    end
-                end
+                _pack_lag_hess!(h, H)
                 return
             end
         end
@@ -605,9 +608,9 @@ function instantiate_function(
     lagrangian = let f = f
         function (θ, σ, λ, p)
             if !iszero(σ)
-                return σ * f.f(θ, p) + dot(λ, f.cons(θ, p))
+                return σ * f.f(θ, p) + _weighted_constraints(λ, f.cons(θ, p))
             else
-                return dot(λ, f.cons(θ, p))
+                return _weighted_constraints(λ, f.cons(θ, p))
             end
         end
     end
