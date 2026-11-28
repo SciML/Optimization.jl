@@ -90,7 +90,9 @@ If you already have the Riemannian gradient or Hessian in closed form you can by
 conversion by passing them as the `riemannian_grad` and `riemannian_hess` keyword
 arguments to `solve` or `OptimizationProblem`; they must have Manopt's
 `grad_f(M, p)` / `grad_f!(M, X, p)` and `Hess_f(M, p, X)` / `Hess_f!(M, Y, p, X)`
-signatures.
+signatures. Like the derivatives in the `OptimizationFunction`, they are derivatives of the
+objective; with `sense = MaxSense`, Manopt minimizes the negated objective, and all of them
+are negated with it.
 
 Points may be matrices (e.g. on `Stiefel` or `SymmetricPositiveDefinite`); all
 Euclidean derivatives are then matrices of the same shape, and a dense `hess` is the
