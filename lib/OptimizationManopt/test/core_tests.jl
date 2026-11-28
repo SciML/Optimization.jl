@@ -218,6 +218,10 @@ R2 = Euclidean(2)
         sol = OptimizationBase.solve(prob, opt)
         @test sol.objective < 0.1
         @test SciMLBase.successful_retcode(sol)
+        # stopped by the default gradient tolerance
+        grad = similar(sol.u)
+        rosenbrock_grad!(grad, sol.u, p)
+        @test norm(grad) <= 1.0e-9
         # Manopt's default criterion, without `StopWhenAllLanczosVectorsUsed`
         sc = Manopt.get_stopping_criterion(sol.original)
         @test length(sc.criteria) == 2

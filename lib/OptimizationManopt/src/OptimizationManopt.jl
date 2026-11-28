@@ -256,11 +256,8 @@ Manopt adaptive regularization with cubics optimizer. Uses the Hessian when the
 """
 struct AdaptiveRegularizationCubicOptimizer <: AbstractManoptOptimizer end
 
-# Manopt's default stopping criterion for ARC without `StopWhenAllLanczosVectorsUsed`, on
-# every supported Manopt version. Since Manopt 0.6.7 that criterion stops ARC as soon as the
-# Lanczos subsolver has used `maxIterLanczos - 1` vectors, and with the default
-# `maxIterLanczos = min(300, manifold_dimension(M))` that happens on ordinary problems, far
-# from a critical point.
+# Manopt's default stopping criterion for ARC without `StopWhenAllLanczosVectorsUsed`: the
+# Lanczos subsolver can use all its vectors while the outer gradient is still large.
 _arc_default_stopping_criterion() =
     Manopt.StopAfterIteration(40) | Manopt.StopWhenGradientNormLess(1.0e-9)
 
@@ -394,9 +391,6 @@ function _manopt_default_convergence_criterion(::TrustRegionsOptimizer, M)
     return Manopt.StopWhenGradientNormLess(1.0e-6)
 end
 function _manopt_default_convergence_criterion(::AdaptiveRegularizationCubicOptimizer, M)
-    # Manopt's default also contains `StopWhenAllLanczosVectorsUsed`, which is left out (see
-    # `_arc_default_stopping_criterion`); the always-present `StopAfterIteration` bounds the
-    # run.
     return Manopt.StopWhenGradientNormLess(1.0e-9)
 end
 function _manopt_default_convergence_criterion(::FrankWolfeOptimizer, M)
