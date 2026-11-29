@@ -117,7 +117,9 @@ SciMLBase.allowsfg(::GradientSolver) = true
         ) do (obj, cons, p)
             of = OptimizationFunction{true, AutoDespecialize}(obj, AutoForwardDiff(); cons)
             prob = OptimizationProblem(of, copy(X0), p; lcons = [-Inf, -Inf], ucons = [Inf, Inf])
-            OptimizationBase.OptimizationCache(prob, GradientSolver())
+            cache = OptimizationBase.OptimizationCache(prob, GradientSolver())
+            @test cache.prob === prob
+            cache
         end
         @test typeof(caches[1]) == typeof(caches[2])
         @test caches[1].f.f isa DespecializedFunction

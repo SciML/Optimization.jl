@@ -55,7 +55,7 @@ sol = solve!(cache)
 """
 struct OptimizationCache{
         O, IIP, F <: SciMLBase.AbstractOptimizationFunction{IIP},
-        RC, LB, UB, LC, UC, S, P, C, M, V, PR,
+        RC, LB, UB, LC, UC, S, P, C, M, V,
     } <:
     SciMLBase.AbstractOptimizationCache
     opt::O
@@ -72,7 +72,8 @@ struct OptimizationCache{
     analysis_results::AnalysisResults
     solver_args::NamedTuple
     verbose::V
-    prob::PR
+    # A typed problem parameter would re-specialize caches on the original functions and p.
+    prob::Union{Nothing, SciMLBase.OptimizationProblem}
 end
 
 # Released solver adapters call this constructor without the input problem.
