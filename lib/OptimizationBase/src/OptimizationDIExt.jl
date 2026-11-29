@@ -115,6 +115,7 @@ function _directional_hess_adtypes(backend, x, y)
     fraction, power = frexp(target)
     step = ldexp(one(ε), power - (fraction == 0.5))
     return (
+        _directional_hess_adtype(backend.dir, 2 * step, 2 * gradient_step),
         _directional_hess_adtype(backend.dir, step, gradient_step),
         _directional_hess_adtype(backend.dir, step / 2, gradient_step / 2),
     )
@@ -126,16 +127,43 @@ function _directional_hess_adtype(dir, step, gradient_step)
     return DifferentiationInterface.SecondOrder(outer, inner)
 end
 
+function _coarse_directional_hess(f, backend, x, p)
+    try
+        return hessian(f, backend, x, Constant(p))
+    catch err
+        err isa DomainError || rethrow()
+        return nothing
+    end
+end
+
 function _directional_hess!(f, H, backend, x, p, y)
-    coarse, fine = _directional_hess_adtypes(backend, x, y)
-    H_coarse = hessian(f, coarse, x, Constant(p))
-    hessian!(f, H, fine, x, Constant(p))
-    return @. H = 2 * H - H_coarse
+    coarse, medium, fine = _directional_hess_adtypes(backend, x, y)
+    try
+        H_medium = hessian(f, medium, x, Constant(p))
+        hessian!(f, H, fine, x, Constant(p))
+        H_coarse = _coarse_directional_hess(f, coarse, x, p)
+        H_coarse === nothing && return @. H = 2 * H - H_medium
+        # The weights cancel both the linear and quadratic errors of the one-sided stencil.
+        return @. H = H + (5 * (H - H_medium) + (H_coarse - H_medium)) / 3
+    catch err
+        err isa DomainError || rethrow()
+        # The default steps can fit domains that reject the roundoff-aware steps.
+        return hessian!(f, H, DifferentiationInterface.SecondOrder(backend, backend), x, Constant(p))
+    end
 end
 
 function _directional_hess(f, backend, x, p, y)
-    coarse, fine = _directional_hess_adtypes(backend, x, y)
-    return 2 .* hessian(f, fine, x, Constant(p)) .- hessian(f, coarse, x, Constant(p))
+    coarse, medium, fine = _directional_hess_adtypes(backend, x, y)
+    try
+        H_medium = hessian(f, medium, x, Constant(p))
+        H_fine = hessian(f, fine, x, Constant(p))
+        H_coarse = _coarse_directional_hess(f, coarse, x, p)
+        H_coarse === nothing && return @. 2 * H_fine - H_medium
+        return @. H_fine + (5 * (H_fine - H_medium) + (H_coarse - H_medium)) / 3
+    catch err
+        err isa DomainError || rethrow()
+        return hessian(f, DifferentiationInterface.SecondOrder(backend, backend), x, Constant(p))
+    end
 end
 
 @inline function _iip_fgh_clos(_prep_hess, f, soadtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}

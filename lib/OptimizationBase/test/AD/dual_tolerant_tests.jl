@@ -284,6 +284,31 @@ end
     end
 end
 
+@testset "FiniteDiff Hessian at a Float32 quartic minimum" begin
+    objective(x, p) = p[1] + p[2] * (x[1]^2 + 1024.0f0 * x[1]^4)
+    x = zeros(Float32, 1)
+    for dir in (true, false), p in ((1.0f0, 1.0f0), (0.0f0, 1.0f0), (1.0f0, 4.0f0))
+        ad = ADTypes.AutoFiniteDiff(; dir = dir ? 1 : -1)
+        @testset "in-place = $iip, forward = $dir, parameters = $p" for iip in (true, false)
+            optf = OptimizationBase.instantiate_function(
+                OptimizationFunction{iip}(objective, ad), x, ad, p, 0; h = true, fgh = true
+            )
+            if iip
+                H, H_fgh = zeros(Float32, 1, 1), zeros(Float32, 1, 1)
+                optf.hess(H, x)
+                optf.fgh(similar(x), H_fgh, x)
+            else
+                H = optf.hess(x)
+                _, _, H_fgh = optf.fgh(x)
+            end
+            for curvature in (only(H), only(H_fgh))
+                @test curvature > 0
+                @test curvature ≈ 2 * p[2] rtol = 0.03
+            end
+        end
+    end
+end
+
 @testset "FiniteDiff fgh with a complex-step gradient" begin
     objective(x, p) = sum(t -> t * t, x)
     x = [1.0, 2.0]
@@ -308,6 +333,27 @@ end
     function objective(x, p)
         0 <= x[1] <= 1.0e-5 || throw(DomainError(x[1]))
         return sum(abs2, x)
+    end
+    x = zeros(2)
+    ad = ADTypes.AutoFiniteDiff()
+    @testset "in-place = $iip" for iip in (true, false)
+        optf = OptimizationBase.instantiate_function(
+            OptimizationFunction{iip}(objective, ad), x, ad, nothing, 0; h = true
+        )
+        if iip
+            H = zeros(2, 2)
+            optf.hess(H, x)
+        else
+            H = optf.hess(x)
+        end
+        @test H ≈ 2I
+    end
+end
+
+@testset "FiniteDiff standalone Hessian on a shifted narrow interval" begin
+    function objective(x, p)
+        0 <= x[1] <= 1.0e-5 || throw(DomainError(x[1]))
+        return 1 + sum(abs2, x)
     end
     x = zeros(2)
     ad = ADTypes.AutoFiniteDiff()
