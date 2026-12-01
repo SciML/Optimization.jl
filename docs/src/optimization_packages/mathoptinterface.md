@@ -15,10 +15,16 @@ Pkg.add("OptimizationMOI");
 ## Details
 
 The `Optimization` interface to `MathOptInterface` implements the `maxtime` and
-`maxiters` common keyword arguments. `maxiters` sets the solver's own iteration
-limit, for the solvers listed below; other solvers ignore it with a message. A
-limit set through the solver's own option, as a keyword argument or in
+`maxiters` common keyword arguments. `maxiters` sets a solver-specific stopping
+budget, for the solvers listed below, identified by their `MOI.SolverName`; other
+solvers ignore it with a message. For NLopt, the budget is measured in objective
+evaluations. Non-integer values are rounded, and positive values are at least 1.
+A limit set through the solver's own option, as a keyword argument or in
 `OptimizerWithAttributes`, takes precedence over `maxiters`.
+
+`maxiters` applies to one solve. On an optimizer instance such as `Ipopt.Optimizer()`,
+it overrides a limit set on the instance for that solve, after which the instance gets
+its previous limit back, or the solver's default limit if none was set.
 
 | Solver     | Option set by `maxiters`         |
 |:---------- |:-------------------------------- |

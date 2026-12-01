@@ -93,43 +93,82 @@ function _create_new_optimizer(opt::MOI.AbstractOptimizer)
     return opt_setup
 end
 
-const MAXITERS_ATTRIBUTES = (
-    "Ipopt" => "max_iter",
-    "Gurobi" => "IterationLimit",
-    "CPLEX" => "CPX_PARAM_ITLIM",
-    "Mosek" => "MSK_IPAR_INTPNT_MAX_ITERATIONS",
-    "OSQP" => "max_iter",
-    "ECOS" => "maxit",
-    "SCS" => "max_iters",
-    "COSMO" => "max_iter",
-    "NLopt" => "maxeval",
+# `MOI.SolverName` => (iteration limit attribute, value to restore if it is unset).
+# `nothing` marks solvers that always report a value for the attribute.
+const MAXITERS_ATTRIBUTES = Dict(
+    "Ipopt" => ("max_iter", 3000),
+    "Gurobi" => ("IterationLimit", nothing),
+    "CPLEX" => ("CPX_PARAM_ITLIM", nothing),
+    "Mosek" => ("MSK_IPAR_INTPNT_MAX_ITERATIONS", nothing),
+    "OSQP" => ("max_iter", 4000),
+    "ECOS" => ("maxit", 100),
+    "SCS" => ("max_iters", 100_000),
+    "COSMO" => ("max_iter", nothing),
+    "NLopt" => ("maxeval", nothing),
 )
+
+function _maxiters_attribute(optimizer)
+    name = try
+        MOI.get(optimizer, MOI.SolverName())
+    catch err
+        err isa MOI.GetAttributeNotAllowed || rethrow()
+        return nothing
+    end
+    return get(MAXITERS_ATTRIBUTES, name, nothing)
+end
 
 """
     _set_maxiters!(optimizer, opt, maxiters, opt_verbose)
 
 Set the iteration limit of `optimizer`, created from `opt`, to `maxiters` rounded to the
-nearest integer, through the solver attribute that `MAXITERS_ATTRIBUTES` lists for the
-solver's type name. A value for that attribute given in a `MOI.OptimizerWithAttributes`
-takes precedence over `maxiters`.
+nearest integer and at least 1, through the solver attribute that `MAXITERS_ATTRIBUTES`
+lists for the `MOI.SolverName` of `optimizer`. A value for that attribute given in a
+`MOI.OptimizerWithAttributes` takes precedence over `maxiters`.
 Solvers without a listed attribute emit an `:unsupported_kwargs` message instead.
 """
 function _set_maxiters!(optimizer, opt, maxiters::Number, opt_verbose)
-    optimizer_name = string(typeof(optimizer))
-    i = findfirst(p -> contains(optimizer_name, first(p)), MAXITERS_ATTRIBUTES)
-    if isnothing(i)
+    entry = _maxiters_attribute(optimizer)
+    if isnothing(entry)
         @SciMLMessage(
             lazy"common maxiters argument is currently not used by $(typeof(optimizer)). Set number of iterations via optimizer specific keyword arguments.",
             opt_verbose, :unsupported_kwargs
         )
         return nothing
     end
-    attr = MOI.RawOptimizerAttribute(last(MAXITERS_ATTRIBUTES[i]))
+    attr = MOI.RawOptimizerAttribute(first(entry))
     if !(opt isa MOI.OptimizerWithAttributes && !isnothing(MOI.get(opt, attr)))
-        MOI.set(optimizer, attr, round(Int, maxiters))
+        MOI.set(optimizer, attr, max(1, round(Int, maxiters)))
     end
     return nothing
 end
+
+"""
+    _restoring_maxiters(solve, opt, solver_args)
+
+Return `solve()`. If `solve` applies `solver_args.maxiters` to the optimizer instance `opt`,
+set the iteration limit of `opt` back afterwards, so that `maxiters` applies to one solve.
+"""
+function _restoring_maxiters(solve, opt::MOI.AbstractOptimizer, solver_args)
+    entry = isnothing(solver_args.maxiters) ? nothing : _maxiters_attribute(opt)
+    (isnothing(entry) || haskey(solver_args, Symbol(first(entry)))) && return solve()
+    name, default = entry
+    attr = MOI.RawOptimizerAttribute(name)
+    previous = try
+        MOI.get(opt, attr)
+    catch err
+        # Wrappers that store options in a dictionary throw for an unset one.
+        unset = err isa Union{MOI.GetAttributeNotAllowed, KeyError}
+        (unset && !isnothing(default)) || rethrow()
+        default
+    end
+    try
+        return solve()
+    finally
+        MOI.set(opt, attr, previous)
+    end
+end
+# Each solve instantiates a new optimizer.
+_restoring_maxiters(solve, ::MOI.OptimizerWithAttributes, solver_args) = solve()
 
 function __map_optimizer_args(
         opt::Union{
@@ -501,6 +540,12 @@ end
 
 include("nlp.jl")
 include("moi.jl")
+
+function SciMLBase.__solve(cache::Union{MOIOptimizationCache, MOIOptimizationNLPCache})
+    return _restoring_maxiters(cache.opt, cache.solver_args) do
+        _solve_moi(cache)
+    end
+end
 
 function SciMLBase.has_init(
         alg::Union{

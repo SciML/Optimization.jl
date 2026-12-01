@@ -471,10 +471,14 @@ end
     sol = solve(prob, Ipopt.Optimizer())
 end
 
-# Its type name matches no entry of `OptimizationMOI.MAXITERS_ATTRIBUTES`.
 struct MockOptimizer <: MathOptInterface.AbstractOptimizer end
-MathOptInterface.is_empty(::MockOptimizer) = true
-MathOptInterface.supports_incremental_interface(::MockOptimizer) = true
+# Its type name contains a listed solver name, its `SolverName` is an unlisted one.
+struct IpoptNamedOptimizer <: MathOptInterface.AbstractOptimizer end
+MathOptInterface.get(::IpoptNamedOptimizer, ::MathOptInterface.SolverName) = "HiGHS"
+for T in (MockOptimizer, IpoptNamedOptimizer)
+    @eval MathOptInterface.is_empty(::$T) = true
+    @eval MathOptInterface.supports_incremental_interface(::$T) = true
+end
 
 @testset "common maxiters interface" begin
     rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
@@ -495,6 +499,40 @@ MathOptInterface.supports_incremental_interface(::MockOptimizer) = true
     sol = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxiters = 5)
     @test sol.retcode == ReturnCode.MaxIters
 
+    bridged = MathOptInterface.instantiate(Ipopt.Optimizer; with_bridge_type = Float64)
+    sol = solve(prob, bridged; maxiters = 5, print_level = 0)
+    @test sol.stats.iterations == 5
+
+    @testset "positive limits are at least 1" begin
+        sol = solve(prob, Ipopt.Optimizer(); maxiters = 0.25, print_level = 0)
+        @test sol.stats.iterations == 1
+        sol = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxiters = 0.25)
+        one_eval = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxeval = 1)
+        @test sol.retcode == ReturnCode.MaxIters
+        @test sol.u == one_eval.u
+    end
+
+    @testset "the limit is scoped to one solve" begin
+        max_iter = MathOptInterface.RawOptimizerAttribute("max_iter")
+        opt = Ipopt.Optimizer()
+        sol = solve(prob, opt; maxiters = 2, print_level = 0)
+        @test sol.retcode == ReturnCode.MaxIters
+        sol = solve(prob, opt)
+        @test sol.stats.iterations == 14
+        @test sol.retcode == ReturnCode.Success
+
+        MathOptInterface.set(opt, max_iter, 7)
+        sol = solve(prob, opt; maxiters = 2)
+        @test sol.stats.iterations == 2
+        @test MathOptInterface.get(opt, max_iter) == 7
+
+        opt = NLopt.Optimizer()
+        sol = solve(prob, opt; algorithm = :LD_LBFGS, maxiters = 5)
+        @test sol.retcode == ReturnCode.MaxIters
+        sol = solve(prob, opt; algorithm = :LD_LBFGS)
+        @test sol.retcode == ReturnCode.Success
+    end
+
     @testset "solver-specific limits take precedence" begin
         sol = solve(prob, Ipopt.Optimizer(); maxiters = 100, max_iter = 2, print_level = 0)
         @test sol.stats.iterations == 2
@@ -505,12 +543,12 @@ MathOptInterface.supports_incremental_interface(::MockOptimizer) = true
         @test sol.stats.iterations == 2
     end
 
-    @testset "unmapped solver" begin
+    @testset "unmapped solver: $(nameof(T))" for T in (MockOptimizer, IpoptNamedOptimizer)
         @test_logs (:info, r"maxiters argument is currently not used") OptimizationMOI.__map_optimizer_args(
-            MockOptimizer(); maxiters = 10
+            T(); maxiters = 10
         )
         @test_logs OptimizationMOI.__map_optimizer_args(
-            MockOptimizer(); maxiters = 10, verbose = false
+            T(); maxiters = 10, verbose = false
         )
     end
 end
