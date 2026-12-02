@@ -118,6 +118,16 @@ end
     @test 60 > sol.stats.time > 0
     @test sol.stats.iterations == 5
 
+    @testset "maxtime takes precedence over native time limits" begin
+        time_limit = MathOptInterface.TimeLimitSec()
+        opt = MathOptInterface.OptimizerWithAttributes(Ipopt.Optimizer, time_limit => 10.0)
+        sol = solve(prob, opt; maxtime = 2.0, print_level = 0)
+        @test MathOptInterface.get(sol.original, time_limit) == 2.0
+
+        sol = solve(prob, Ipopt.Optimizer(); maxtime = 2.0, max_wall_time = 10.0, print_level = 0)
+        @test MathOptInterface.get(sol.original, time_limit) == 2.0
+    end
+
     sol = solve(
         prob,
         OptimizationMOI.MOI.OptimizerWithAttributes(

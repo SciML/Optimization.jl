@@ -74,22 +74,19 @@ end
 function _create_new_optimizer(
         opt::MOI.OptimizerWithAttributes;
         maxiters::Union{Number, Nothing} = nothing,
-        maxtime::Union{Number, Nothing} = nothing,
         opt_verbose = OptimizationBase.DEFAULT_VERBOSE
     )
-    factory = _with_common_args(opt, maxiters, maxtime, opt_verbose)
+    factory = _with_maxiters(opt, maxiters, opt_verbose)
     return _create_new_optimizer(MOI.instantiate(factory, with_bridge_type = Float64))
 end
 
-function _with_common_args(
-        opt::MOI.OptimizerWithAttributes, maxiters, maxtime, opt_verbose
-    )
-    isnothing(maxiters) && isnothing(maxtime) && return opt
+function _with_maxiters(opt::MOI.OptimizerWithAttributes, maxiters, opt_verbose)
+    isnothing(maxiters) && return opt
     inner = if opt.optimizer_constructor isa MOI.OptimizerWithAttributes
-        _with_common_args(opt.optimizer_constructor, maxiters, maxtime, opt_verbose)
+        _with_maxiters(opt.optimizer_constructor, maxiters, opt_verbose)
     else
-        () -> _apply_common_args!(
-            MOI.instantiate(opt.optimizer_constructor), maxiters, maxtime, opt_verbose
+        () -> _apply_maxiters!(
+            MOI.instantiate(opt.optimizer_constructor), maxiters, opt_verbose
         )
     end
     return MOI.OptimizerWithAttributes(inner, opt.params)
@@ -158,12 +155,9 @@ function _set_maxiters!(optimizer, maxiters::Number, opt_verbose)
     return nothing
 end
 
-function _apply_common_args!(optimizer, maxiters, maxtime, opt_verbose)
+function _apply_maxiters!(optimizer, maxiters, opt_verbose)
     if !isnothing(maxiters)
         _set_maxiters!(optimizer, maxiters, opt_verbose)
-    end
-    if !isnothing(maxtime)
-        MOI.set(optimizer, MOI.TimeLimitSec(), maxtime)
     end
     return optimizer
 end
@@ -210,15 +204,17 @@ function __map_optimizer_args(
     # `verbose` is consumed here as a named keyword so it isn't forwarded into the
     # `kwargs` loop below, which would otherwise try to set it as a raw solver attribute.
     opt_verbose = OptimizationBase._process_verbose_param(verbose)
-    # Apply common limits before factory attribute pairs and before solve keywords so
-    # explicit solver options take precedence.
+    # Apply maxiters before factory attributes and raw solve keywords.
     optimizer = if opt isa MOI.OptimizerWithAttributes
-        _create_new_optimizer(opt; maxiters, maxtime, opt_verbose)
+        _create_new_optimizer(opt; maxiters, opt_verbose)
     else
-        _apply_common_args!(_create_new_optimizer(opt), maxiters, maxtime, opt_verbose)
+        _apply_maxiters!(_create_new_optimizer(opt), maxiters, opt_verbose)
     end
     for (key, value) in kwargs
         MOI.set(optimizer, MOI.RawOptimizerAttribute("$(key)"), value)
+    end
+    if !isnothing(maxtime)
+        MOI.set(optimizer, MOI.TimeLimitSec(), maxtime)
     end
     if !isnothing(reltol)
         @SciMLMessage(
