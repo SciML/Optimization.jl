@@ -480,6 +480,80 @@ for T in (MockOptimizer, IpoptNamedOptimizer)
     @eval MathOptInterface.supports_incremental_interface(::$T) = true
 end
 
+struct MockMaxIterAttr <: MathOptInterface.AbstractOptimizerAttribute end
+
+mutable struct MockTypedLimitOptimizer <: MathOptInterface.AbstractOptimizer
+    max_iter::Int
+    nlp::Bool
+end
+MockTypedLimitOptimizer(; nlp = false) = MockTypedLimitOptimizer(4000, nlp)
+MathOptInterface.is_empty(::MockTypedLimitOptimizer) = true
+MathOptInterface.empty!(::MockTypedLimitOptimizer) = nothing
+MathOptInterface.supports_incremental_interface(::MockTypedLimitOptimizer) = true
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.SolverName) = "OSQP"
+MathOptInterface.supports(opt::MockTypedLimitOptimizer, ::MathOptInterface.NLPBlock) = opt.nlp
+function MathOptInterface.supports(
+        ::MockTypedLimitOptimizer,
+        ::MathOptInterface.ObjectiveFunction{MathOptInterface.ScalarAffineFunction{Float64}},
+    )
+    return true
+end
+MathOptInterface.supports(::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveSense) = true
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveSense,
+        ::MathOptInterface.OptimizationSense,
+    )
+    return nothing
+end
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer,
+        ::MathOptInterface.ObjectiveFunction{MathOptInterface.ScalarAffineFunction{Float64}},
+        ::MathOptInterface.ScalarAffineFunction{Float64},
+    )
+    return nothing
+end
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.NLPBlock,
+        ::MathOptInterface.NLPBlockData,
+    )
+    return nothing
+end
+function MathOptInterface.add_variables(::MockTypedLimitOptimizer, n::Int)
+    return MathOptInterface.VariableIndex.(1:n)
+end
+function MathOptInterface.set(opt::MockTypedLimitOptimizer, ::MockMaxIterAttr, v)
+    opt.max_iter = Int(v)
+    return nothing
+end
+MathOptInterface.get(opt::MockTypedLimitOptimizer, ::MockMaxIterAttr) = opt.max_iter
+function MathOptInterface.set(
+        opt::MockTypedLimitOptimizer, attr::MathOptInterface.RawOptimizerAttribute, v,
+    )
+    attr.name == "max_iter" && (opt.max_iter = Int(v))
+    return nothing
+end
+function MathOptInterface.get(
+        opt::MockTypedLimitOptimizer, attr::MathOptInterface.RawOptimizerAttribute,
+    )
+    attr.name == "max_iter" && return opt.max_iter
+    throw(MathOptInterface.GetAttributeNotAllowed(attr))
+end
+MathOptInterface.optimize!(::MockTypedLimitOptimizer) = nothing
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.ResultCount) = 1
+function MathOptInterface.get(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.VariablePrimal,
+        ::MathOptInterface.VariableIndex,
+    )
+    return 0.0
+end
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveValue) = 0.0
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.SolveTimeSec) = 0.0
+function MathOptInterface.get(
+        opt::MockTypedLimitOptimizer, ::MathOptInterface.TerminationStatus,
+    )
+    return opt.max_iter <= 1 ? MathOptInterface.ITERATION_LIMIT : MathOptInterface.OPTIMAL
+end
+
 @testset "common maxiters interface" begin
     rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
     optprob = OptimizationFunction(rosenbrock, AutoZygote())
@@ -541,6 +615,37 @@ end
         )
         sol = solve(prob, opt; maxiters = 100)
         @test sol.stats.iterations == 2
+
+        typed_opt = MathOptInterface.OptimizerWithAttributes(
+            MockTypedLimitOptimizer, MockMaxIterAttr() => 1
+        )
+        mapped = OptimizationMOI.__map_optimizer_args(typed_opt; maxiters = 100)
+        @test MathOptInterface.get(mapped, MathOptInterface.RawOptimizerAttribute("max_iter")) == 1
+        @test MathOptInterface.get(mapped, MockMaxIterAttr()) == 1
+
+        moi_prob = OptimizationProblem(
+            OptimizationFunction((x, p) -> x[1], AutoSymbolics()), [0.0]
+        )
+        sol_moi = solve(moi_prob, typed_opt; maxiters = 100)
+        @test sol_moi.retcode == ReturnCode.MaxIters
+        @test MathOptInterface.get(
+            sol_moi.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 1
+
+        sol_kw = solve(moi_prob, typed_opt; maxiters = 100, max_iter = 2)
+        @test sol_kw.retcode == ReturnCode.Success
+        @test MathOptInterface.get(
+            sol_kw.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 2
+
+        typed_nlp_opt = MathOptInterface.OptimizerWithAttributes(
+            () -> MockTypedLimitOptimizer(nlp = true), MockMaxIterAttr() => 1
+        )
+        sol_nlp = solve(prob, typed_nlp_opt; maxiters = 100)
+        @test sol_nlp.retcode == ReturnCode.MaxIters
+        @test MathOptInterface.get(
+            sol_nlp.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 1
     end
 
     @testset "unmapped solver: $(nameof(T))" for T in (MockOptimizer, IpoptNamedOptimizer)

@@ -71,8 +71,28 @@ function SciMLBase.allowsconstraints(
     return true
 end
 
-function _create_new_optimizer(opt::MOI.OptimizerWithAttributes)
-    return _create_new_optimizer(MOI.instantiate(opt, with_bridge_type = Float64))
+function _create_new_optimizer(
+        opt::MOI.OptimizerWithAttributes;
+        maxiters::Union{Number, Nothing} = nothing,
+        maxtime::Union{Number, Nothing} = nothing,
+        opt_verbose = OptimizationBase.DEFAULT_VERBOSE
+    )
+    factory = _with_common_args(opt, maxiters, maxtime, opt_verbose)
+    return _create_new_optimizer(MOI.instantiate(factory, with_bridge_type = Float64))
+end
+
+function _with_common_args(
+        opt::MOI.OptimizerWithAttributes, maxiters, maxtime, opt_verbose
+    )
+    isnothing(maxiters) && isnothing(maxtime) && return opt
+    inner = if opt.optimizer_constructor isa MOI.OptimizerWithAttributes
+        _with_common_args(opt.optimizer_constructor, maxiters, maxtime, opt_verbose)
+    else
+        () -> _apply_common_args!(
+            MOI.instantiate(opt.optimizer_constructor), maxiters, maxtime, opt_verbose
+        )
+    end
+    return MOI.OptimizerWithAttributes(inner, opt.params)
 end
 
 function _create_new_optimizer(opt::MOI.AbstractOptimizer)
@@ -118,15 +138,14 @@ function _maxiters_attribute(optimizer)
 end
 
 """
-    _set_maxiters!(optimizer, opt, maxiters, opt_verbose)
+    _set_maxiters!(optimizer, maxiters, opt_verbose)
 
-Set the iteration limit of `optimizer`, created from `opt`, to `maxiters` rounded to the
-nearest integer and at least 1, through the solver attribute that `MAXITERS_ATTRIBUTES`
-lists for the `MOI.SolverName` of `optimizer`. A value for that attribute given in a
-`MOI.OptimizerWithAttributes` takes precedence over `maxiters`.
+Set the iteration limit of `optimizer` to `maxiters` rounded to the nearest integer and at
+least 1, through the solver attribute that `MAXITERS_ATTRIBUTES` lists for the
+`MOI.SolverName` of `optimizer`.
 Solvers without a listed attribute emit an `:unsupported_kwargs` message instead.
 """
-function _set_maxiters!(optimizer, opt, maxiters::Number, opt_verbose)
+function _set_maxiters!(optimizer, maxiters::Number, opt_verbose)
     entry = _maxiters_attribute(optimizer)
     if isnothing(entry)
         @SciMLMessage(
@@ -135,11 +154,18 @@ function _set_maxiters!(optimizer, opt, maxiters::Number, opt_verbose)
         )
         return nothing
     end
-    attr = MOI.RawOptimizerAttribute(first(entry))
-    if !(opt isa MOI.OptimizerWithAttributes && !isnothing(MOI.get(opt, attr)))
-        MOI.set(optimizer, attr, max(1, round(Int, maxiters)))
-    end
+    MOI.set(optimizer, MOI.RawOptimizerAttribute(first(entry)), max(1, round(Int, maxiters)))
     return nothing
+end
+
+function _apply_common_args!(optimizer, maxiters, maxtime, opt_verbose)
+    if !isnothing(maxiters)
+        _set_maxiters!(optimizer, maxiters, opt_verbose)
+    end
+    if !isnothing(maxtime)
+        MOI.set(optimizer, MOI.TimeLimitSec(), maxtime)
+    end
+    return optimizer
 end
 
 """
@@ -184,16 +210,15 @@ function __map_optimizer_args(
     # `verbose` is consumed here as a named keyword so it isn't forwarded into the
     # `kwargs` loop below, which would otherwise try to set it as a raw solver attribute.
     opt_verbose = OptimizationBase._process_verbose_param(verbose)
-    optimizer = _create_new_optimizer(opt)
-    # Set before the solver-specific keywords so that those take precedence.
-    if !isnothing(maxiters)
-        _set_maxiters!(optimizer, opt, maxiters, opt_verbose)
+    # Apply common limits before factory attribute pairs and before solve keywords so
+    # explicit solver options take precedence.
+    optimizer = if opt isa MOI.OptimizerWithAttributes
+        _create_new_optimizer(opt; maxiters, maxtime, opt_verbose)
+    else
+        _apply_common_args!(_create_new_optimizer(opt), maxiters, maxtime, opt_verbose)
     end
     for (key, value) in kwargs
         MOI.set(optimizer, MOI.RawOptimizerAttribute("$(key)"), value)
-    end
-    if !isnothing(maxtime)
-        MOI.set(optimizer, MOI.TimeLimitSec(), maxtime)
     end
     if !isnothing(reltol)
         @SciMLMessage(
