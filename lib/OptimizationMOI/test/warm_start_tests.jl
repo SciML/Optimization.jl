@@ -100,6 +100,17 @@
             print_level = 0, warm_start_init_point = "yes"
         )
         @test MOI.get(sol5.original, MOI.NLPBlockDualStart()) == [-2.0, 0.0]
+
+        # Non-dense start vectors are materialized before reaching the solver.
+        sol6 = solve(
+            prob, Ipopt.Optimizer(); dual_values = (constraints = sparsevec([1], [-2.0], 2),),
+            print_level = 0, warm_start_init_point = "yes"
+        )
+        @test sol6.retcode == ReturnCode.Success
+        @test sol6.u ≈ sol5.u atol = 1.0e-6
+        start = MOI.get(sol6.original, MOI.NLPBlockDualStart())
+        @test start isa Vector{Float64}
+        @test start == [-2.0, 0.0]
     end
 
     @testset "bound constraint primal starts" begin

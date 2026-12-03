@@ -154,6 +154,29 @@ MathOptInterface.supports(::AffineStartMock, ::MathOptInterface.NLPBlock) = fals
         @test getdual(ranged_sol).constraint_primal ≈ [3.0] atol = 1.0e-5
     end
 
+    @testset "Ranged bounds keep their exact numeric values" begin
+        # The lower bound of a comparison must not round-trip through text:
+        # 4096.1f0 is 4096.10009765625 as a Float64, not 4096.1.
+        lf = OptimizationFunction(
+            (x, p) -> 2 * x[1] + 7, AutoSymbolics();
+            cons = (out, x, p) -> (out[1] = x[1] + 2)
+        )
+        for (lo, hi) in ((4096.1f0, 5000.0f0), (1 // 2, 3 // 2))
+            lp = OptimizationProblem(
+                lf, [0.0]; lb = [-1.0e4], ub = [1.0e4],
+                lcons = [lo], ucons = [hi]
+            )
+            lsol = solve(lp, HiGHS.Optimizer())
+            @test lsol.retcode == ReturnCode.Success
+            ci = only(indices(lsol.original, AF, MOI.Interval{Float64}))
+            set = MOI.get(lsol.original, MOI.ConstraintSet(), ci)
+            fn = MOI.get(lsol.original, MOI.ConstraintFunction(), ci)
+            @test set.lower - fn.constant == Float64(lo) - 2
+            @test lsol.u[1] + 2 >= Float64(lo) - 1.0e-7
+            @test lsol.u[1] ≈ Float64(lo) - 2 atol = 1.0e-7
+        end
+    end
+
     @testset "MTK system and parameter update" begin
         @variables z
         @parameters a

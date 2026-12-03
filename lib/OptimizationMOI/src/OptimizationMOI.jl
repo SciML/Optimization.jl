@@ -240,7 +240,13 @@ Ensures that a given expression is fully symbolic, e.g. no function calls.
 """
 symbolify!(e) = e
 function symbolify!(e::Expr)
-    if !(e.args[1] isa Symbol)
+    if e.head === :comparison
+        # `lower <= f <= upper`: only the operators are callables; the bounds
+        # are numeric operands and must keep their exact values.
+        for i in 2:2:length(e.args)
+            e.args[i] isa Symbol || (e.args[i] = Symbol(e.args[i]))
+        end
+    elseif !(e.args[1] isa Symbol)
         e.args[1] = Symbol(e.args[1])
     end
     symbolify!.(e.args)

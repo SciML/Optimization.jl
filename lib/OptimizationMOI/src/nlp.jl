@@ -799,7 +799,7 @@ function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
         if values !== nothing
             MOI.supports(opt_setup, MOI.NLPBlockDualStart()) ||
                 throw(MOI.UnsupportedAttribute(MOI.NLPBlockDualStart()))
-            MOI.set(opt_setup, MOI.NLPBlockDualStart(), Float64.(values))
+            MOI.set(opt_setup, MOI.NLPBlockDualStart(), collect(values))
         end
     end
 

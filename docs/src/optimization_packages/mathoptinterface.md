@@ -90,7 +90,7 @@ The second solution has `x ≈ 1` and a constraint multiplier of approximately
 For an affine or quadratic problem, the same getters work with HiGHS:
 
 ```@example HiGHSWarmStart
-using OptimizationBase, OptimizationMOI, HiGHS, ADTypes, ModelingToolkitBase
+using OptimizationBase, OptimizationMOI, HiGHS, ADTypes
 
 cons!(res, x, p) = (res[1] = x[1] + 2; nothing)
 f = OptimizationFunction((x, p) -> (x[1] - 2)^2 + 7, ADTypes.AutoSymbolics(); cons = cons!)
@@ -115,7 +115,7 @@ It reads the first multiplier using the actual MOI constraint index, then
 reuses the primal solution when the parameters change:
 
 ```@example HiGHSLinearWarmStart
-using OptimizationBase, OptimizationMOI, HiGHS, ADTypes, ModelingToolkitBase
+using OptimizationBase, OptimizationMOI, HiGHS, ADTypes
 
 cons!(res, x, p) = (res[1] = x[1] + p[2]; nothing)
 f = OptimizationFunction((x, p) -> p[1] * x[1] + 5, ADTypes.AutoSymbolics(); cons = cons!)
@@ -176,8 +176,10 @@ when an optimizer instance is reused. Ipopt may not compute fixed-variable bound
 multipliers with its default `fixed_variable_treatment`; consult its options when
 those multipliers are needed.
 
-```@docs
-OptimizationMOI.get_dual
+```@autodocs
+Modules = [OptimizationMOI]
+Private = false
+Filter = f -> f === OptimizationMOI.get_dual
 ```
 
 ## Optimizers

@@ -213,8 +213,6 @@ function _constraint_parts(expr::Expr, p)
     end
     function bound(x)
         value = fixpoint_simplify_and_expand!(_replace_parameter_indices!(repl_getindex!(deepcopy(x)), p))
-        # Symbolification of a comparison can turn its leading numeric bound into a Symbol.
-        value isa Symbol && (value = tryparse(Float64, String(value)))
         value isa Real || throw(ArgumentError("constraint bound must evaluate to a real number"))
         return Float64(value)
     end
