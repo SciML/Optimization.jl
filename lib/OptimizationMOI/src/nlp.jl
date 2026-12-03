@@ -571,7 +571,7 @@ function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
     return θ
 end
 
-function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
+function _solve_moi(cache::MOIOptimizationNLPCache)
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
     maxtime = OptimizationBase._check_and_convert_maxtime(cache.solver_args.maxtime)
     opt_setup = __map_optimizer_args(
