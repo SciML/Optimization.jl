@@ -5,3 +5,5 @@ Manifest-v*.toml
 /docs/build/
 .vscode
 .agent/*
+.CondaPkg/
+/docs/src/assets/Project.toml
