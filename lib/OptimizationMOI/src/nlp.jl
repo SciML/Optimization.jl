@@ -650,9 +650,7 @@ function _solve_moi(cache::MOIOptimizationNLPCache)
     end
 
     MOI.optimize!(opt_setup)
-    has_result = MOI.get(opt_setup, MOI.ResultCount()) >= 1
-    has_primal = has_result && _is_point(MOI.get(opt_setup, MOI.PrimalStatus()))
-    has_dual = has_result && _is_point(MOI.get(opt_setup, MOI.DualStatus()))
+    has_primal, has_dual = _result_points(opt_setup)
     if has_primal
         minimizer = MOI.get(opt_setup, MOI.VariablePrimal(), θ)
         minimum = MOI.get(opt_setup, MOI.ObjectiveValue())

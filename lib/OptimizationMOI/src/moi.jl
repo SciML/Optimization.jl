@@ -141,6 +141,15 @@ _is_point(status) = status ∉ (
     MOI.NEARLY_REDUCTION_CERTIFICATE,
 )
 
+# Whether the first result is a primal and a dual point. A solver that does not report
+# a status keeps the plain `ResultCount` behavior for the primal and yields no duals.
+function _result_points(opt)
+    MOI.get(opt, MOI.ResultCount()) >= 1 || return false, false
+    primal = _moi_result(opt, MOI.PrimalStatus())
+    dual = _moi_result(opt, MOI.DualStatus())
+    return primal === nothing || _is_point(primal), dual !== nothing && _is_point(dual)
+end
+
 # Duals of the given constraints, zero where a constraint is absent (`nothing`),
 # or `nothing` if any present constraint has no dual.
 function _constraint_duals(opt, indices, has_dual)
@@ -302,9 +311,7 @@ function _solve_moi(cache::MOIOptimizationCache)
     MOI.set(opt_setup, MOI.ObjectiveFunction{typeof(func)}(), func)
 
     MOI.optimize!(opt_setup)
-    has_result = MOI.get(opt_setup, MOI.ResultCount()) >= 1
-    has_primal = has_result && _is_point(MOI.get(opt_setup, MOI.PrimalStatus()))
-    has_dual = has_result && _is_point(MOI.get(opt_setup, MOI.DualStatus()))
+    has_primal, has_dual = _result_points(opt_setup)
     if has_primal
         minimizer = MOI.get(opt_setup, MOI.VariablePrimal(), Theta)
         minimum = MOI.get(opt_setup, MOI.ObjectiveValue())
