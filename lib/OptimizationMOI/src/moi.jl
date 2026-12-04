@@ -50,78 +50,114 @@ function MOIOptimizationCache(prob::OptimizationProblem, opt; dual_values = noth
         f.cons_expr,
         opt,
         NamedTuple(kwargs),
-        Ref{Union{Nothing, NamedTuple}}(nothing),
+        Ref{Union{Nothing, NamedTuple}}(deepcopy(dual_values)),
         nothing
     )
-    _set_dual_start!(cache, dual_values)
+    _validate_dual_values(dual_values, _num_cons(cache), length(prob.u0))
     return cache
 end
 
+_num_cons(cache::MOIOptimizationCache) = cache.cons_expr === nothing ? 0 : length(cache.cons_expr)
+
 const MOIResultCache = Union{MOIOptimizationNLPCache, MOIOptimizationCache}
 
-function get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}) where {T, N, U, C <: MOIResultCache}
-    return sol.cache.dual_results.values
-end
+get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}) where {T, N, U, C <: MOIResultCache} =
+    sol.cache.dual_results
 function get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}, i::Integer) where {T, N, U, C <: MOIResultCache}
     values = get_dual(sol).constraints
     return values === nothing ? nothing : values[i]
 end
-function get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}, i::MOI.VariableIndex) where {T, N, U, C <: MOIResultCache}
-    values = get_dual(sol).reduced_costs
-    index = sol.cache.dual_results.variables[i]
-    return values === nothing ? nothing : values[index]
-end
-function get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}, i::MOI.ConstraintIndex) where {T, N, U, C <: MOIResultCache}
-    return sol.cache.dual_results.bounds[i]
-end
 
-function _set_dual_start!(cache::MOIOptimizationCache, values)
-    if values !== nothing
-        values isa NamedTuple || throw(ArgumentError("dual_values must be a NamedTuple or nothing"))
-        all(
-            key -> key in (
-                :constraints, :lower, :upper, :lower_primal, :upper_primal,
-                :constraint_primal_start, :reduced_costs, :dual_objective, :constraint_primal,
-            ), keys(values)
-        ) ||
-            throw(ArgumentError("unrecognized dual_values field"))
-        ncons = cache.cons_expr === nothing ? 0 : length(cache.cons_expr)
-        for (key, n) in (
-                (:constraints, ncons), (:constraint_primal_start, ncons),
-                (:lower, length(cache.u0)), (:upper, length(cache.u0)),
-                (:lower_primal, length(cache.u0)), (:upper_primal, length(cache.u0)),
-            )
-            value = get(values, key, nothing)
-            value === nothing && continue
-            value isa AbstractVector && length(value) == n ||
-                throw(ArgumentError("dual_values.$key must be a vector of length $n"))
-        end
+# `reduced_costs` is accepted (and ignored) so a `get_dual` snapshot can be passed back.
+const _DUAL_VALUE_KEYS = (:constraints, :lower, :upper, :reduced_costs)
+
+function _validate_dual_values(values, ncons, nvars)
+    values === nothing && return
+    values isa NamedTuple || throw(ArgumentError("dual_values must be a NamedTuple or nothing"))
+    for key in keys(values)
+        key in _DUAL_VALUE_KEYS || throw(ArgumentError("unrecognized dual_values field `$key`"))
     end
-    cache.dual_start[] = deepcopy(values)
-    return cache
+    for (key, n) in ((:constraints, ncons), (:lower, nvars), (:upper, nvars))
+        value = get(values, key, nothing)
+        value === nothing || (value isa AbstractVector{<:Real} && length(value) == n) ||
+            throw(ArgumentError("dual_values.$key must be a real vector of length $n"))
+    end
+    return
 end
 
 function SciMLBase.reinit!(
-        cache::MOIOptimizationCache; p = missing, u0 = missing,
+        cache::MOIResultCache; p = missing, u0 = missing,
         dual_values = missing, interpret_symbolicmap = true
     )
-    old_p, old_u0, old_start = cache.p, cache.u0, cache.dual_start[]
-    try
-        if u0 !== missing && !(eltype(u0) <: Pair)
-            length(u0) == length(old_u0) || throw(ArgumentError("u0 must keep the original number of variables"))
-        end
-        dual_values === missing || _set_dual_start!(cache, dual_values)
-        invoke(
-            SciMLBase.reinit!, Tuple{SciMLBase.AbstractOptimizationCache}, cache;
-            p, u0, interpret_symbolicmap
+    if u0 !== missing && !(eltype(u0) <: Pair) && length(u0) != length(cache.u0)
+        throw(
+            ArgumentError(
+                "u0 must keep the original number of variables; an OptimizationMOI " *
+                    "cache has a fixed problem size, so create a new cache with `init` instead"
+            )
         )
-    catch
-        cache.reinit_cache.p = old_p
-        cache.reinit_cache.u0 = old_u0
-        cache.dual_start[] = old_start
-        rethrow()
     end
+    dual_values === missing || _validate_dual_values(dual_values, _num_cons(cache), length(cache.u0))
+    invoke(
+        SciMLBase.reinit!, Tuple{SciMLBase.AbstractOptimizationCache}, cache;
+        p, u0, interpret_symbolicmap
+    )
+    dual_values === missing || (cache.dual_start[] = deepcopy(dual_values))
     return cache
+end
+
+function _set_dual_starts!(opt, indices, values)
+    values === nothing && return
+    attr = MOI.ConstraintDualStart()
+    for (ci, value) in zip(indices, values)
+        ci === nothing && continue
+        MOI.supports(opt, attr, typeof(ci)) || throw(MOI.UnsupportedAttribute(attr))
+        MOI.set(opt, attr, ci, value)
+    end
+    return
+end
+
+function _set_bound_dual_starts!(opt, lower, upper, starts)
+    starts === nothing && return
+    _set_dual_starts!(opt, lower, get(starts, :lower, nothing))
+    _set_dual_starts!(opt, upper, get(starts, :upper, nothing))
+    return
+end
+
+# Result attributes do not have a `supports` query; unavailable results must not
+# turn an otherwise successful solve into an error.
+function _moi_result(opt, attr, indices...)
+    try
+        return MOI.get(opt, attr, indices...)
+    catch e
+        (e isa MOI.UnsupportedAttribute || e isa MOI.GetAttributeNotAllowed) || rethrow()
+        return nothing
+    end
+end
+
+_is_point(status) = status ∉ (
+    MOI.NO_SOLUTION, MOI.INFEASIBILITY_CERTIFICATE,
+    MOI.NEARLY_INFEASIBILITY_CERTIFICATE, MOI.REDUCTION_CERTIFICATE,
+    MOI.NEARLY_REDUCTION_CERTIFICATE,
+)
+
+# Duals of the given constraints, zero where a constraint is absent (`nothing`),
+# or `nothing` if any present constraint has no dual.
+function _constraint_duals(opt, indices, has_dual)
+    has_dual || return nothing
+    values = zeros(Float64, length(indices))
+    for (i, ci) in enumerate(indices)
+        ci === nothing && continue
+        value = _moi_result(opt, MOI.ConstraintDual(), ci)
+        value === nothing && return nothing
+        values[i] = value
+    end
+    return values
+end
+
+function _dual_snapshot(constraints, lower, upper)
+    reduced_costs = lower === nothing || upper === nothing ? nothing : lower + upper
+    return (; constraints, lower, upper, reduced_costs)
 end
 
 struct MalformedExprException <: Exception
@@ -169,29 +205,7 @@ function _add_moi_variables!(opt_setup, cache::MOIOptimizationCache)
             MOI.set(opt_setup, MOI.VariablePrimalStart(), θ[i], Float64(cache.u0[i]))
         end
     end
-    starts = cache.dual_start[]
-    if starts !== nothing
-        for (key, indices, attr) in (
-                (:lower, lower, MOI.ConstraintDualStart()),
-                (:upper, upper, MOI.ConstraintDualStart()),
-                (:lower_primal, lower, MOI.ConstraintPrimalStart()),
-                (:upper_primal, upper, MOI.ConstraintPrimalStart()),
-            )
-            _set_constraint_starts!(opt_setup, indices, get(starts, key, nothing), attr)
-        end
-    end
     return θ, lower, upper
-end
-
-function _set_constraint_starts!(opt, indices, values, attr, offsets = nothing)
-    values === nothing && return
-    for (i, ci) in enumerate(indices)
-        (ci === nothing || values[i] === nothing) && continue
-        MOI.supports(opt, attr, typeof(ci)) || throw(MOI.UnsupportedAttribute(attr))
-        value = offsets === nothing ? values[i] : values[i] - offsets[i]
-        MOI.set(opt, attr, ci, value)
-    end
-    return
 end
 
 function _constraint_parts(expr::Expr, p)
@@ -220,40 +234,6 @@ function _constraint_parts(expr::Expr, p)
     return fixpoint_simplify_and_expand!(lhs), bound(lower), bound(upper)
 end
 
-function _affine_results(opt, θ, lower, upper, rows, offsets, has_primal, has_dual)
-    bounds = Dict{Any, Any}()
-    function duals(indices)
-        values = zeros(Float64, length(indices))
-        available = has_dual
-        for (i, ci) in enumerate(indices)
-            ci === nothing && continue
-            value = has_dual ? _moi_result(opt, MOI.ConstraintDual(), ci) : nothing
-            bounds[ci] = value
-            if value === nothing
-                available = false
-            else
-                values[i] = value
-            end
-        end
-        return available ? values : nothing
-    end
-    constraints, lower_values, upper_values = duals(rows), duals(lower), duals(upper)
-    reduced_costs = lower_values === nothing || upper_values === nothing ? nothing : lower_values + upper_values
-    constraint_primal = if has_primal
-        values = [_moi_result(opt, MOI.ConstraintPrimal(), ci) for ci in rows]
-        any(isnothing, values) ? nothing : values .+ offsets
-    else
-        nothing
-    end
-    dual_objective = has_dual ? _moi_result(opt, MOI.DualObjectiveValue()) : nothing
-    values = (;
-        constraints, lower = lower_values, upper = upper_values,
-        reduced_costs, dual_objective, constraint_primal,
-    )
-    variables = Dict(index => i for (i, index) in enumerate(θ))
-    return (; values, bounds, variables)
-end
-
 function SciMLBase.__solve(cache::MOIOptimizationCache)
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
     maxtime = OptimizationBase._check_and_convert_maxtime(cache.solver_args.maxtime)
@@ -274,7 +254,6 @@ function SciMLBase.__solve(cache::MOIOptimizationCache)
     )
 
     rows = Any[]
-    offsets = Float64[]
     if !isnothing(cache.cons_expr)
         for cons_expr in cache.cons_expr
             expr, lb, ub = _constraint_parts(cons_expr, cache.p)
@@ -299,18 +278,12 @@ function SciMLBase.__solve(cache::MOIOptimizationCache)
                 MOI.Interval(lb - c, ub - c)
             end
             push!(rows, MOI.add_constraint(opt_setup, func, set))
-            push!(offsets, c)
         end
     end
 
     starts = cache.dual_start[]
-    if starts !== nothing
-        _set_constraint_starts!(opt_setup, rows, get(starts, :constraints, nothing), MOI.ConstraintDualStart())
-        _set_constraint_starts!(
-            opt_setup, rows, get(starts, :constraint_primal_start, nothing),
-            MOI.ConstraintPrimalStart(), offsets
-        )
-    end
+    _set_bound_dual_starts!(opt_setup, lower, upper, starts)
+    starts === nothing || _set_dual_starts!(opt_setup, rows, get(starts, :constraints, nothing))
 
     # objective
     expr = _replace_parameter_indices!(repl_getindex!(deepcopy(cache.expr)), cache.p)
@@ -340,7 +313,10 @@ function SciMLBase.__solve(cache::MOIOptimizationCache)
         minimum = NaN
     end
     opt_ret = __moi_status_to_ReturnCode(MOI.get(opt_setup, MOI.TerminationStatus()))
-    results = _affine_results(opt_setup, Theta, lower, upper, rows, offsets, has_primal, has_dual)
+    results = _dual_snapshot(
+        _constraint_duals(opt_setup, rows, has_dual),
+        _constraint_duals(opt_setup, lower, has_dual), _constraint_duals(opt_setup, upper, has_dual)
+    )
     stats = OptimizationBase.OptimizationStats()
     return SciMLBase.build_solution(
         MOIOptimizationCache(

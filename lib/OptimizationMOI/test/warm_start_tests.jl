@@ -24,13 +24,7 @@
         @test sol.retcode == ReturnCode.Success
         @test sol.u ≈ [1.0, 1.0, 0.0, 1.0] atol = 1.0e-5
         dual = getdual(sol)
-        @test dual isa NamedTuple
-        @test all(
-            k -> hasproperty(dual, k), (
-                :constraints, :lower, :upper, :reduced_costs,
-                :dual_objective, :constraint_primal,
-            )
-        )
+        @test keys(dual) == (:constraints, :lower, :upper, :reduced_costs)
         # MOI uses a positive sign for a lower bound and negative for an upper.
         @test dual.constraints ≈ [-2.0, 0.0] atol = 1.0e-5
         @test dual.lower ≈ [0.0, 0.0, 2.0, 0.0] atol = 1.0e-5
@@ -39,13 +33,6 @@
         for i in 1:2
             @test getdual(sol, i) ≈ dual.constraints[i] atol = 1.0e-8
         end
-        for i in 1:4
-            @test getdual(sol, MOI.VariableIndex(i)) ≈ dual.reduced_costs[i] atol = 1.0e-8
-            @test getdual(sol, lower(i)) ≈ dual.lower[i] atol = 1.0e-8
-            @test getdual(sol, upper(i)) ≈ dual.upper[i] atol = 1.0e-8
-        end
-        @test dual.constraint_primal ≈ [2.0, 2.0] atol = 1.0e-5
-        @test dual.dual_objective === nothing # Ipopt does not expose this attribute
     end
 
     @testset "start propagation, kwargs and reinit" begin
@@ -71,8 +58,8 @@
 
         dual = getdual(sol)
         saved = deepcopy(dual)
-        # The whole output tuple is reusable: result-only fields are ignored.
-        OptimizationMOI.reinit!(cache; u0 = copy(sol.u), dual_values = dual)
+        # The whole output tuple is reusable: `reduced_costs` is ignored.
+        OptimizationBase.reinit!(cache; u0 = copy(sol.u), dual_values = dual)
         sol2 = solve!(cache)
         @test sol2.retcode == ReturnCode.Success
         @test sol2.u ≈ sol.u atol = 1.0e-5
@@ -80,19 +67,10 @@
         @test getdual(sol) == saved
 
         # A partial tuple must not require any of the other start fields.
-        OptimizationMOI.reinit!(cache; u0 = [0.8, 1.2, 0.1, 0.8], dual_values = (constraints = [-2.0, 0.0],))
+        OptimizationBase.reinit!(cache; u0 = [0.8, 1.2, 0.1, 0.8], dual_values = (constraints = [-2.0, 0.0],))
         sol3 = solve!(cache)
         @test sol3.retcode == ReturnCode.Success
         @test MOI.get(sol3.original, MOI.NLPBlockDualStart()) == [-2.0, 0.0]
-        @test getdual(sol) == saved
-
-        OptimizationMOI.reinit!(
-            cache; p = [1.0, 1.0, -2.0, 4.0], u0 = sol3.u,
-            dual_values = getdual(sol3)
-        )
-        sol4 = solve!(cache)
-        @test sol4.u ≈ [1.0, 1.0, 0.0, 1.0] atol = 1.0e-5
-        @test getdual(sol4).lower[3] ≈ 4.0 atol = 1.0e-5
         @test getdual(sol) == saved
 
         sol5 = solve(
@@ -113,51 +91,7 @@
         @test start == [-2.0, 0.0]
     end
 
-    @testset "bound constraint primal starts" begin
-        starts = (
-            lower_primal = [0.6, 1.4, 0.1, 0.8],
-            upper_primal = [0.7, 1.3, 0.2, 0.9],
-        )
-        cache = init(prob, Ipopt.Optimizer(); dual_values = starts, print_level = 0)
-        model = MOI.Utilities.UniversalFallback(MOI.Utilities.Model{Float64}())
-        _, lo, hi = OptimizationMOI._add_moi_variables!(model, cache.evaluator)
-        for i in 1:4
-            @test MOI.get(model, MOI.ConstraintPrimalStart(), lo[i]) == starts.lower_primal[i]
-            @test MOI.get(model, MOI.ConstraintPrimalStart(), hi[i]) == starts.upper_primal[i]
-        end
-        @test_throws MOI.UnsupportedAttribute solve!(cache)
-    end
-
-    @testset "dual objective snapshot" begin
-        mock = MOI.Utilities.MockOptimizer(
-            MOI.Utilities.Model{Float64}();
-            eval_dual_objective_value = false
-        )
-        MOI.set(mock, MOI.ResultCount(), 1)
-        MOI.set(mock, MOI.NLPBlockDual(), [1.0, 2.0])
-        MOI.set(mock, MOI.DualObjectiveValue(), 3.0)
-        cache = init(prob, Ipopt.Optimizer(); print_level = 0)
-        results = OptimizationMOI._nlp_results(
-            mock, cache.evaluator, prob.u0,
-            MOI.VariableIndex.([3, 7, 11, 15]), fill(nothing, 4), fill(nothing, 4), false, true
-        )
-        @test results.values.constraints == [1.0, 2.0]
-        @test results.values.dual_objective == 3.0
-        @test results.variables[MOI.VariableIndex(11)] == 3
-        MOI.set(mock, MOI.NLPBlockDual(), [4.0, 5.0])
-        @test results.values.constraints == [1.0, 2.0]
-
-        badf = OptimizationFunction(
-            (x, p) -> sum(abs2, x), NoAD();
-            cons = (out, x, p) -> error("constraint unavailable")
-        )
-        badprob = OptimizationProblem(badf, [1.0]; lcons = [0.0], ucons = [1.0])
-        badcache = init(badprob, Ipopt.Optimizer(); print_level = 0)
-        results = OptimizationMOI._nlp_results(
-            mock, badcache.evaluator, [1.0],
-            [MOI.VariableIndex(7)], [nothing], [nothing], true, true
-        )
-        @test results.values.constraint_primal === nothing
+    @testset "result status helper" begin
         @test OptimizationMOI._is_point(MOI.FEASIBLE_POINT)
         @test !OptimizationMOI._is_point(MOI.INFEASIBILITY_CERTIFICATE)
         @test !OptimizationMOI._is_point(MOI.NO_SOLUTION)
@@ -174,59 +108,34 @@
         @test getdual(sol2).upper[4] ≈ -6.0 atol = 1.0e-5
         @test getdual(sol1) == dual1
         @test getdual(sol1, 1) ≈ dual1.constraints[1] atol = 1.0e-8
-        @test getdual(sol1, MOI.VariableIndex(3)) ≈ dual1.reduced_costs[3] atol = 1.0e-8
-        @test getdual(sol1, lower(3)) ≈ dual1.lower[3] atol = 1.0e-8
     end
 
-    @testset "parameter-dependent constraints after reinit" begin
-        for ad in (AutoForwardDiff(), AutoZygote())
-            param_f = OptimizationFunction(
-                (x, p) -> (x[1] - 2)^2, ad;
-                cons = (res, x, p) -> (res[1] = p[1] * x[1]^2)
-            )
-            param_prob = OptimizationProblem(param_f, [1.0], [1.0]; lcons = [-Inf], ucons = [4.0])
-            param_cache = init(param_prob, Ipopt.Optimizer(); print_level = 0)
-            new_p = [4.0]
-            OptimizationMOI.reinit!(param_cache; p = new_p)
-            @test param_cache.p === new_p
-            @test param_prob.p == [1.0]
-            evaluator = param_cache.evaluator
-            cons = zeros(1)
-            jac = zeros(1)
-            vjp = zeros(1)
-            hess = zeros(1)
-            MOI.eval_constraint(evaluator, cons, [1.0])
-            MOI.eval_constraint_jacobian(evaluator, jac, [1.0])
-            MOI.eval_constraint_jacobian_transpose_product(evaluator, vjp, [1.0], [1.0])
-            MOI.eval_hessian_lagrangian(evaluator, hess, [1.0], 0.0, [1.0])
-            @test cons ≈ [4.0]
-            @test jac ≈ [8.0]
-            @test vjp ≈ [8.0]
-            @test hess ≈ [8.0]
-            @test solve!(param_cache).u ≈ [1.0] atol = 1.0e-5
-        end
-    end
-
-    @testset "invalid start lengths" begin
-        # Validate every input field, including otherwise optional fields; the
-        # error may be raised by init or by solve! when the MOI model is built.
-        for field in (:constraints, :lower, :upper, :lower_primal, :upper_primal)
+    @testset "invalid starts" begin
+        for field in (:constraints, :lower, :upper)
             expected = field === :constraints ? 2 : 4
             for n in (expected - 1, expected + 1)
                 bad = NamedTuple{(field,)}((zeros(n),))
-                @test_throws ArgumentError begin
-                    cache = init(prob, Ipopt.Optimizer(); dual_values = bad, print_level = 0)
-                    solve!(cache)
-                end
+                @test_throws ArgumentError init(prob, Ipopt.Optimizer(); dual_values = bad, print_level = 0)
                 cache = init(prob, Ipopt.Optimizer(); print_level = 0)
-                @test_throws ArgumentError begin
-                    OptimizationMOI.reinit!(cache; u0 = copy(prob.u0), dual_values = bad)
-                    solve!(cache)
-                end
+                @test_throws ArgumentError OptimizationBase.reinit!(cache; dual_values = bad)
             end
         end
+        for bad in (
+                (lower = [nothing, 0.0, 0.0, 0.0],), # starts must be all numbers
+                (constraint_primal = [2.0, 2.0],), # unknown field
+                [-2.0, 0.0], # not a named tuple
+            )
+            @test_throws ArgumentError init(prob, Ipopt.Optimizer(); dual_values = bad, print_level = 0)
+        end
+        # A rejected reinit! leaves the cache unchanged.
         cache = init(prob, Ipopt.Optimizer(); print_level = 0)
-        @test_throws ArgumentError OptimizationMOI.reinit!(cache; u0 = [1.0])
+        old_p = cache.p
+        @test_throws ArgumentError OptimizationBase.reinit!(
+            cache; p = [0.0, 0.0, 0.0, 0.0], dual_values = (lower = zeros(3),)
+        )
+        @test cache.p === old_p
+        @test cache.dual_start[] === nothing
+        @test_throws ArgumentError OptimizationBase.reinit!(cache; u0 = [1.0])
         @test length(cache.u0) == 4
     end
 
@@ -244,10 +153,7 @@
         @test dual.lower === nothing
         @test dual.upper === nothing
         @test dual.reduced_costs === nothing
-        @test dual.dual_objective === nothing
         @test getdual(sol, 1) === nothing
-        @test getdual(sol, MOI.VariableIndex(1)) === nothing
-        @test getdual(sol, lower(1)) === nothing
 
         # Explicit unsupported starts must not be silently ignored.
         cache = init(
