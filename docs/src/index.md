@@ -75,121 +75,147 @@ need only one of them, alongside a solver package.
 ```@raw html
 <details>
   <summary><strong>BlackBoxOptim</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>CMAEvolutionaryStrategy</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>Evolutionary</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
     - Non-linear Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>GCMAES</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - First order
     - Box Constraints
     - Unconstrained
+```@raw html
 </details>
 <details>
   <summary><strong>Manopt</strong></summary>
-  - <strong>Local Methods</strong>
+```
+  - **Local Methods**
     - First order
     - Second order
     - Zeroth order
     - Box Constraints
     - Constrained 🟡
-  - <strong>Global Methods</strong>
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
+```@raw html
 </details>
 <details>
   <summary><strong>MathOptInterface</strong></summary>
-  - <strong>Local Methods</strong>
+```
+  - **Local Methods**
     - First order
     - Second order
     - Box Constraints
     - Constrained
-  - <strong>Global Methods</strong>
+  - **Global Methods**
     - First order
     - Second order
     - Constrained
+```@raw html
 </details>
 <details>
   <summary><strong>MultistartOptimization</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - First order
     - Second order
     - Box Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>Metaheuristics</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>NOMAD</strong></summary>
-  - <strong>Global Methods</strong>
+```
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
     - Constrained 🟡
+```@raw html
 </details>
 <details>
   <summary><strong>NLopt</strong></summary>
-  - <strong>Local Methods</strong>
+```
+  - **Local Methods**
     - First order
     - Zeroth order
     - Second order 🟡
     - Box Constraints
     - Local Constrained 🟡
-  - <strong>Global Methods</strong>
+  - **Global Methods**
     - Zeroth order
     - First order
     - Unconstrained
     - Constrained 🟡
+```@raw html
 </details>
 <details>
   <summary><strong>Optim</strong></summary>
-  - <strong>Local Methods</strong>
+```
+  - **Local Methods**
     - Zeroth order
     - First order
     - Second order
     - Box Constraints
     - Constrained
-  - <strong>Global Methods</strong>
+  - **Global Methods**
     - Zeroth order
     - Unconstrained
     - Box Constraints
+```@raw html
 </details>
 <details>
   <summary><strong>PRIMA</strong></summary>
-  - <strong>Local Methods</strong>
+```
+  - **Local Methods**
     - Derivative-Free: ✅
   - **Constraints**
     - Box Constraints: ✅
     - Local Constrained: ✅
+```@raw html
 </details>
 <details>
   <summary><strong>QuadDIRECT</strong></summary>
+```
   - **Constraints**
     - Box Constraints: ✅
-  - <strong>Global Methods</strong>
+  - **Global Methods**
     - Unconstrained: ✅
+```@raw html
 </details>
 ```
 
