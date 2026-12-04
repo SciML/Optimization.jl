@@ -3,7 +3,7 @@ mutable struct MOIOptimizationNLPEvaluator{
         I, JT <: AbstractMatrix{T}, HT <: AbstractMatrix{T}, CHT <: AbstractMatrix{T}, S, CB,
     } <:
     MOI.AbstractNLPEvaluator
-    f::F
+    const f::F
     reinit_cache::RC
     lb::LB
     ub::UB
@@ -17,7 +17,10 @@ mutable struct MOIOptimizationNLPEvaluator{
     callback::CB
     iteration::Int
     obj_expr::Union{Expr, Nothing}
-    cons_expr::Union{Vector{Expr}, Nothing}
+    cons_expr::Union{AbstractVector{Expr}, Nothing}
+    # For a system-based problem `obj_expr`/`cons_expr` are only built by `MOI.initialize`
+    # when the solver requests `:ExprGraph`; numeric-only solvers never pay for them.
+    system_exprs_pending::Bool
 end
 
 function Base.getproperty(evaluator::MOIOptimizationNLPEvaluator, x::Symbol)
@@ -124,7 +127,10 @@ function MOIOptimizationNLPCache(
         callback = nothing,
         kwargs...
     )
-    reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob.p) # everything that can be changed via `reinit`
+    # `AutoSpecialize`/`AutoDespecialize`: hide the types of the functions (and of `p`)
+    f_prob, p_prob = OptimizationBase.despecialize(prob.f, prob.p)
+    callback = OptimizationBase.despecialize_callback(prob.f, callback)
+    reinit_cache = OptimizationBase.ReInitCache(prob.u0, p_prob) # everything that can be changed via `reinit`
 
     num_cons = prob.ucons === nothing ? 0 : length(prob.ucons)
     if prob.f.adtype isa ADTypes.AutoSymbolics || (
@@ -140,7 +146,7 @@ function MOIOptimizationNLPCache(
         # `eval_constraint_jacobian_transpose_product` falls back to `cons_j`, so only ask
         # for a `cons_vjp` that does not materialize the Jacobian.
         f = OptimizationBase.instantiate_function(
-            prob.f, reinit_cache, prob.f.adtype, num_cons;
+            f_prob, reinit_cache, prob.f.adtype, num_cons;
             g = true, h = true, cons_j = true, lag_h = true,
             cons_vjp = OptimizationBase._matrixfree_cons_vjp(prob.f, prob.f.adtype)
         )
@@ -203,7 +209,7 @@ function MOIOptimizationNLPCache(
         expr = obj_expr
         _cons_expr = cons_expr
     else
-        expr, _cons_expr = process_system_exprs(prob, f)
+        expr = _cons_expr = nothing
     end
 
     evaluator = MOIOptimizationNLPEvaluator(
@@ -221,7 +227,8 @@ function MOIOptimizationNLPCache(
         callback,
         0,
         expr,
-        _cons_expr
+        _cons_expr,
+        sys !== nothing
     )
     return MOIOptimizationNLPCache(evaluator, opt, NamedTuple(kwargs))
 end
@@ -247,6 +254,12 @@ function MOI.initialize(
             # for solvers that need them
         end
     end
+    if :ExprGraph in requested_features && evaluator.system_exprs_pending
+        expr, cons_expr = process_system_exprs(evaluator.f, evaluator.lcons, evaluator.ucons)
+        setfield!(evaluator, :obj_expr, expr)
+        setfield!(evaluator, :cons_expr, cons_expr)
+        setfield!(evaluator, :system_exprs_pending, false)
+    end
     return
 end
 
@@ -256,10 +269,10 @@ function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
     else
         l = evaluator.f(x, evaluator.p)
         evaluator.iteration += 1
-        state = OptimizationBase.OptimizationState(
+        state = OptimizationBase.OptimizationState(;
             iter = evaluator.iteration,
             u = x,
-            p = evaluator.p,
+            evaluator.p,
             objective = l[1]
         )
         evaluator.callback(state, l)
@@ -488,6 +501,7 @@ function MOI.objective_expr(evaluator::MOIOptimizationNLPEvaluator)
     expr = deepcopy(evaluator.obj_expr)
     repl_getindex!(expr)
     _replace_parameter_indices!(expr, evaluator.p)
+    expr = _normalize_integer_powers!(expr)
     _replace_variable_indices!(expr)
     return expr
 end
@@ -501,6 +515,7 @@ function MOI.constraint_expr(evaluator::MOIOptimizationNLPEvaluator, i)
     end
     repl_getindex!(cons_expr)
     _replace_parameter_indices!(cons_expr, evaluator.p)
+    cons_expr = _normalize_integer_powers!(cons_expr)
     _replace_variable_indices!(cons_expr)
     lb, ub = Float64(evaluator.lcons[i]), Float64(evaluator.ucons[i])
     if lb == ub
@@ -556,15 +571,15 @@ function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
     return θ
 end
 
-function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
+function _solve_moi(cache::MOIOptimizationNLPCache)
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
     maxtime = OptimizationBase._check_and_convert_maxtime(cache.solver_args.maxtime)
     opt_setup = __map_optimizer_args(
         cache.opt;
-        abstol = cache.solver_args.abstol,
-        reltol = cache.solver_args.reltol,
-        maxiters = maxiters,
-        maxtime = maxtime,
+        cache.solver_args.abstol,
+        cache.solver_args.reltol,
+        maxiters,
+        maxtime,
         cache.solver_args...
     )
 
@@ -626,6 +641,6 @@ function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
         minimum;
         original = opt_setup,
         retcode = opt_ret,
-        stats = stats
+        stats
     )
 end

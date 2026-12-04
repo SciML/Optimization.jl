@@ -10,6 +10,24 @@ function symbolify(e)
     return e
 end
 
+# A lazily built `cons_expr` (e.g. ModelingToolkit's) is only read when an
+# expression-graph consumer indexes it, so symbolify its elements on access instead of
+# forcing every row while instantiating the function.
+struct SymbolifiedExprs{T, V <: AbstractVector{T}} <: AbstractVector{T}
+    exprs::V
+end
+Base.size(s::SymbolifiedExprs) = size(s.exprs)
+Base.IndexStyle(::Type{<:SymbolifiedExprs}) = IndexLinear()
+Base.getindex(s::SymbolifiedExprs, i::Int) = symbolify(s.exprs[i])
+
+# Only `AbstractVector{Expr}` can be wrapped lazily: `SymbolifiedExprs` inherits the
+# input eltype, and MOI's NLP evaluator stores `AbstractVector{Expr}`. Other containers
+# (e.g. `AbstractVector{Any}` holding `Expr`s) must be eagerly symbolified to
+# `Vector{Expr}`, matching the pre-lazy behavior.
+symbolify_exprs(exprs::Vector) = symbolify.(exprs)
+symbolify_exprs(exprs::AbstractVector{Expr}) = SymbolifiedExprs(exprs)
+symbolify_exprs(exprs) = symbolify.(exprs)
+
 function rep_pars_vals!(e::Expr, p)
     rep_pars_vals!.(e.args, Ref(p))
     return replace!(e.args, p...)
@@ -70,18 +88,18 @@ function OptimizationBase.instantiate_function(
             for i in 1:num_cons
         ]
     expr = symbolify(f.expr)
-    cons_expr = symbolify.(f.cons_expr)
+    cons_expr = symbolify_exprs(f.cons_expr)
 
     return MultiObjectiveOptimizationFunction{true}(
-        f.f, SciMLBase.NoAD(); jac = jac, hess = hess,
-        hv = hv,
-        cons = cons, cons_j = cons_j, cons_jvp = cons_jvp, cons_vjp = cons_vjp, cons_h = cons_h,
-        hess_prototype = hess_prototype,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_hess_prototype = cons_hess_prototype,
-        expr = expr, cons_expr = cons_expr,
-        sys = f.sys,
-        observed = f.observed
+        f.f, SciMLBase.NoAD(); jac, hess,
+        hv,
+        cons, cons_j, cons_jvp, cons_vjp, cons_h,
+        hess_prototype,
+        cons_jac_prototype,
+        cons_hess_prototype,
+        expr, cons_expr,
+        f.sys,
+        f.observed
     )
 end
 
@@ -113,18 +131,18 @@ function OptimizationBase.instantiate_function(
             for i in 1:num_cons
         ]
     expr = symbolify(f.expr)
-    cons_expr = symbolify.(f.cons_expr)
+    cons_expr = symbolify_exprs(f.cons_expr)
 
     return MultiObjectiveOptimizationFunction{true}(
-        f.f, SciMLBase.NoAD(); jac = jac, hess = hess,
-        hv = hv,
-        cons = cons, cons_j = cons_j, cons_jvp = cons_jvp, cons_vjp = cons_vjp, cons_h = cons_h,
-        hess_prototype = hess_prototype,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_hess_prototype = cons_hess_prototype,
-        expr = expr, cons_expr = cons_expr,
-        sys = f.sys,
-        observed = f.observed
+        f.f, SciMLBase.NoAD(); jac, hess,
+        hv,
+        cons, cons_j, cons_jvp, cons_vjp, cons_h,
+        hess_prototype,
+        cons_jac_prototype,
+        cons_hess_prototype,
+        expr, cons_expr,
+        f.sys,
+        f.observed
     )
 end
 
@@ -240,20 +258,20 @@ function OptimizationBase.instantiate_function(
             for i in 1:num_cons
         ]
     expr = symbolify(f.expr)
-    cons_expr = symbolify.(f.cons_expr)
+    cons_expr = symbolify_exprs(f.cons_expr)
 
     return OptimizationFunction{true}(
         f.f, SciMLBase.NoAD();
-        grad = grad, fg = fg, hess = hess, fgh = fgh, hv = hv,
-        cons = cons, cons_j = cons_j, cons_h = cons_h,
-        cons_vjp = cons_vjp, cons_jvp = cons_jvp,
-        lag_h = lag_h,
-        hess_prototype = hess_prototype,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_hess_prototype = cons_hess_prototype,
-        expr = expr, cons_expr = cons_expr,
-        sys = f.sys,
-        observed = f.observed
+        grad, fg, hess, fgh, hv,
+        cons, cons_j, cons_h,
+        cons_vjp, cons_jvp,
+        lag_h,
+        hess_prototype,
+        cons_jac_prototype,
+        cons_hess_prototype,
+        expr, cons_expr,
+        f.sys,
+        f.observed
     )
 end
 

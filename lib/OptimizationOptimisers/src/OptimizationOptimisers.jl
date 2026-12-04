@@ -1,7 +1,7 @@
 module OptimizationOptimisers
 
-using Logging
-using Optimisers
+using Logging: Logging, @logmsg, LogLevel
+using Optimisers: Optimisers
 # The Optimisers rules are this package's whole point: `using Optimization,
 # OptimizationOptimisers` has to be enough to write `solve(prob, Adam(0.05))`, exactly
 # as the docs show. They are re-surfaced by name below rather than by blanket
@@ -22,9 +22,9 @@ using Optimisers: ADADelta, ADAGrad, ADAM, ADAMW, AMSGrad, AbstractRule, AccumGr
 @doc "Deprecated alias for [`RAdam`](@ref)." RADAM
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
 # which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
+using OptimizationBase: OptimizationBase, OptimizationCache
 using SciMLLogging: @SciMLMessage
-using SciMLBase
+using SciMLBase: SciMLBase
 
 export Optimisers
 
@@ -44,7 +44,7 @@ SciMLBase.allowscallback(opt::AbstractRule) = true
 
 function SciMLBase.__init(
         prob::SciMLBase.OptimizationProblem, opt::AbstractRule;
-        callback = (args...) -> (false),
+        callback = OptimizationBase.DEFAULT_CALLBACK,
         epochs::Union{Number, Nothing} = nothing,
         maxiters::Union{Number, Nothing} = nothing,
         save_best::Bool = true, progress::Bool = false, kwargs...
@@ -125,7 +125,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
             gevals += 1
         else
             cache.f.grad(G, θ)
-            x = cache.f(θ)
+            x = cache.f(θ, d)
             iterations += 1
             fevals += 2
             gevals += 1
@@ -198,7 +198,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
         iterations,
         time = t1 - t0, fevals, gevals
     )
-    return SciMLBase.build_solution(cache, cache.opt, θ, first(x)[1], stats = stats)
+    return SciMLBase.build_solution(cache, cache.opt, θ, first(x)[1]; stats)
 end
 
 end

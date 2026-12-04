@@ -1,11 +1,12 @@
 module OptimizationMultistartOptimization
 
-using Reexport
-@reexport using MultistartOptimization
+using Reexport: @reexport
+@reexport using MultistartOptimization: MultistartOptimization, MinimizationProblem,
+    NLopt_local_method, TikTak, local_minimization, multistart_minimization
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
 # which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
-using SciMLBase
+using OptimizationBase: OptimizationBase, OptimizationCache
+using SciMLBase: SciMLBase, remake, solve
 
 SciMLBase.requiresbounds(opt::MultistartOptimization.TikTak) = true
 SciMLBase.allowsbounds(opt::MultistartOptimization.TikTak) = true
@@ -20,8 +21,8 @@ function SciMLBase.__init(
         kwargs...
     )
     return OptimizationCache(
-        prob, opt; local_opt = local_opt, prob = prob,
-        use_threads = use_threads,
+        prob, opt; local_opt, prob,
+        use_threads,
         kwargs...
     )
 end
@@ -60,7 +61,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
         cache,
         (cache.opt, cache.solver_args.local_opt), opt_res.location,
         opt_res.value;
-        stats = stats,
+        stats,
         (
             isnothing(opt_ret) ? (; original = opt_res) :
                 (; original = opt_res, retcode = opt_ret)

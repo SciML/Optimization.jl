@@ -1,21 +1,24 @@
 module OptimizationMOI
 
-using Reexport
-# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
-# which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
-using MathOptInterface
-using SciMLBase
+using OptimizationBase: OptimizationBase
+using MathOptInterface: MathOptInterface
+using SciMLBase: SciMLBase, OptimizationFunction, OptimizationProblem, ReturnCode, init,
+    reinit!, remake, solve, solve!
 import ADTypes
 using SciMLLogging: @SciMLMessage
-using SciMLStructures
-using SymbolicIndexingInterface
-using SparseArrays
+using SymbolicIndexingInterface: SymbolicIndexingInterface, parameter_index,
+    parameter_symbols, parameter_values, variable_index, variable_symbols
+using SparseArrays: SparseArrays, SparseMatrixCSC, findnz, nonzeros
 import ModelingToolkitBase
 const MTK = ModelingToolkitBase
-using Symbolics
-import SymbolicUtils as SU
-using LinearAlgebra
+using Symbolics: Symbolics, @variables, Num
+import SymbolicUtils
+const SU = SymbolicUtils
+using LinearAlgebra: LinearAlgebra, mul!, opnorm
+
+# Runtime coefficient expressions resolve calls through these exported namespaces.
+using OptimizationBase, MathOptInterface, SciMLBase, SymbolicIndexingInterface,
+    SparseArrays, Symbolics, LinearAlgebra
 
 const MOI = MathOptInterface
 
@@ -68,8 +71,25 @@ function SciMLBase.allowsconstraints(
     return true
 end
 
-function _create_new_optimizer(opt::MOI.OptimizerWithAttributes)
-    return _create_new_optimizer(MOI.instantiate(opt, with_bridge_type = Float64))
+function _create_new_optimizer(
+        opt::MOI.OptimizerWithAttributes;
+        maxiters::Union{Number, Nothing} = nothing,
+        opt_verbose = OptimizationBase.DEFAULT_VERBOSE
+    )
+    factory = _with_maxiters(opt, maxiters, opt_verbose)
+    return _create_new_optimizer(MOI.instantiate(factory, with_bridge_type = Float64))
+end
+
+function _with_maxiters(opt::MOI.OptimizerWithAttributes, maxiters, opt_verbose)
+    isnothing(maxiters) && return opt
+    inner = if opt.optimizer_constructor isa MOI.OptimizerWithAttributes
+        _with_maxiters(opt.optimizer_constructor, maxiters, opt_verbose)
+    else
+        () -> _apply_maxiters!(
+            MOI.instantiate(opt.optimizer_constructor), maxiters, opt_verbose
+        )
+    end
+    return MOI.OptimizerWithAttributes(inner, opt.params)
 end
 
 function _create_new_optimizer(opt::MOI.AbstractOptimizer)
@@ -90,6 +110,86 @@ function _create_new_optimizer(opt::MOI.AbstractOptimizer)
     return opt_setup
 end
 
+# `MOI.SolverName` => (iteration limit attribute, value to restore if it is unset).
+# `nothing` marks solvers that always report a value for the attribute.
+const MAXITERS_ATTRIBUTES = Dict(
+    "Ipopt" => ("max_iter", 3000),
+    "Gurobi" => ("IterationLimit", nothing),
+    "CPLEX" => ("CPX_PARAM_ITLIM", nothing),
+    "Mosek" => ("MSK_IPAR_INTPNT_MAX_ITERATIONS", nothing),
+    "OSQP" => ("max_iter", 4000),
+    "ECOS" => ("maxit", 100),
+    "SCS" => ("max_iters", 100_000),
+    "COSMO" => ("max_iter", nothing),
+    "NLopt" => ("maxeval", nothing),
+)
+
+function _maxiters_attribute(optimizer)
+    name = try
+        MOI.get(optimizer, MOI.SolverName())
+    catch err
+        err isa MOI.GetAttributeNotAllowed || rethrow()
+        return nothing
+    end
+    return get(MAXITERS_ATTRIBUTES, name, nothing)
+end
+
+"""
+    _set_maxiters!(optimizer, maxiters, opt_verbose)
+
+Set the iteration limit of `optimizer` to `maxiters` rounded to the nearest integer and at
+least 1, through the solver attribute that `MAXITERS_ATTRIBUTES` lists for the
+`MOI.SolverName` of `optimizer`.
+Solvers without a listed attribute emit an `:unsupported_kwargs` message instead.
+"""
+function _set_maxiters!(optimizer, maxiters::Number, opt_verbose)
+    entry = _maxiters_attribute(optimizer)
+    if isnothing(entry)
+        @SciMLMessage(
+            lazy"common maxiters argument is currently not used by $(typeof(optimizer)). Set number of iterations via optimizer specific keyword arguments.",
+            opt_verbose, :unsupported_kwargs
+        )
+        return nothing
+    end
+    MOI.set(optimizer, MOI.RawOptimizerAttribute(first(entry)), max(1, round(Int, maxiters)))
+    return nothing
+end
+
+function _apply_maxiters!(optimizer, maxiters, opt_verbose)
+    if !isnothing(maxiters)
+        _set_maxiters!(optimizer, maxiters, opt_verbose)
+    end
+    return optimizer
+end
+
+"""
+    _restoring_maxiters(solve, opt, solver_args)
+
+Return `solve()`. If `solve` applies `solver_args.maxiters` to the optimizer instance `opt`,
+set the iteration limit of `opt` back afterwards, so that `maxiters` applies to one solve.
+"""
+function _restoring_maxiters(solve, opt::MOI.AbstractOptimizer, solver_args)
+    entry = isnothing(solver_args.maxiters) ? nothing : _maxiters_attribute(opt)
+    (isnothing(entry) || haskey(solver_args, Symbol(first(entry)))) && return solve()
+    name, default = entry
+    attr = MOI.RawOptimizerAttribute(name)
+    previous = try
+        MOI.get(opt, attr)
+    catch err
+        # Wrappers that store options in a dictionary throw for an unset one.
+        unset = err isa Union{MOI.GetAttributeNotAllowed, KeyError}
+        (unset && !isnothing(default)) || rethrow()
+        default
+    end
+    try
+        return solve()
+    finally
+        MOI.set(opt, attr, previous)
+    end
+end
+# Each solve instantiates a new optimizer.
+_restoring_maxiters(solve, ::MOI.OptimizerWithAttributes, solver_args) = solve()
+
 function __map_optimizer_args(
         opt::Union{
             MOI.AbstractOptimizer, MOI.OptimizerWithAttributes,
@@ -104,7 +204,12 @@ function __map_optimizer_args(
     # `verbose` is consumed here as a named keyword so it isn't forwarded into the
     # `kwargs` loop below, which would otherwise try to set it as a raw solver attribute.
     opt_verbose = OptimizationBase._process_verbose_param(verbose)
-    optimizer = _create_new_optimizer(opt)
+    # Apply maxiters before factory attributes and raw solve keywords.
+    optimizer = if opt isa MOI.OptimizerWithAttributes
+        _create_new_optimizer(opt; maxiters, opt_verbose)
+    else
+        _apply_maxiters!(_create_new_optimizer(opt), maxiters, opt_verbose)
+    end
     for (key, value) in kwargs
         MOI.set(optimizer, MOI.RawOptimizerAttribute("$(key)"), value)
     end
@@ -120,12 +225,6 @@ function __map_optimizer_args(
     if !isnothing(abstol)
         @SciMLMessage(
             lazy"common abstol argument is currently not used by $(optimizer). Set tolerances via optimizer specific keyword arguments.",
-            opt_verbose, :unsupported_kwargs
-        )
-    end
-    if !isnothing(maxiters)
-        @SciMLMessage(
-            lazy"common maxiters argument is currently not used by $(optimizer). Set number of iterations via optimizer specific keyword arguments.",
             opt_verbose, :unsupported_kwargs
         )
     end
@@ -216,7 +315,7 @@ function rep_pars_vals!(expr::Symbol, expr_map)
     return expr
 end
 function rep_pars_vals!(expr::Expr, expr_map)
-    if (expr.head == :call && expr.args[1] == getindex) || (expr.head == :ref)
+    if (expr.head == :call && expr.args[1] in (getindex, :getindex)) || (expr.head == :ref)
         for (f, n) in expr_map
             isequal(f, expr) && return n
         end
@@ -240,6 +339,37 @@ function symbolify!(e::Expr)
     end
     symbolify!.(e.args)
     return e
+end
+
+_val_parameter(::Val{N}) where {N} = N
+_val_parameter(expr) = nothing
+function _val_parameter(expr::Expr)
+    if expr.head == :call && length(expr.args) == 2 && expr.args[1] in (Val, :Val)
+        return expr.args[2]
+    end
+    return nothing
+end
+
+_is_literal_pow(op) = op === :literal_pow ||
+    (op isa Function && nameof(op) === :literal_pow && parentmodule(op) === Base)
+
+_normalize_integer_powers!(expr) = expr
+function _normalize_integer_powers!(expr::Expr)
+    for i in eachindex(expr.args)
+        expr.args[i] = _normalize_integer_powers!(expr.args[i])
+    end
+    if expr.head == :call && length(expr.args) == 4 &&
+            _is_literal_pow(expr.args[1]) &&
+            expr.args[2] in (^, :^)
+        exponent = _val_parameter(expr.args[4])
+        if exponent isa Integer
+            base = expr.args[3]
+            # Literal syntax preserves Julia's types and domains for constant bases.
+            base isa Number && return eval(Expr(:call, :^, QuoteNode(base), exponent))
+            return Expr(:call, :^, base, exponent)
+        end
+    end
+    return expr
 end
 
 """
@@ -270,18 +400,33 @@ function convert_to_expr(eq, expr_map; expand_expr = false)
 end
 
 function get_expr_map(sys)
-    dvs = ModelingToolkitBase.unknowns(sys)
-    ps = ModelingToolkitBase.parameters(sys)
-    return vcat(
-        [
-            ModelingToolkitBase.toexpr(_s) => Expr(:ref, :x, i)
-                for (i, _s) in enumerate(dvs)
-        ],
-        [
-            ModelingToolkitBase.toexpr(_p) => Expr(:ref, :p, i)
-                for (i, _p) in enumerate(ps)
-        ]
-    )
+    expr_map = Pair{Any, Expr}[]
+    for var in ModelingToolkitBase.unknowns(sys), v in _scalar_elements(var)
+        _push_expr_map!(expr_map, v, Expr(:ref, :x, variable_index(sys, v)))
+    end
+    # `p[idx]` holds a `parameter_index` of `sys`, resolved against the parameter object by
+    # `_replace_parameter_indices!`; the position in `parameters(sys)` is not an index into
+    # the parameter object once array parameters are present.
+    for par in ModelingToolkitBase.parameters(sys), v in _scalar_elements(par)
+        idx = parameter_index(sys, v)
+        idx === nothing && continue
+        _push_expr_map!(expr_map, v, Expr(:ref, :p, idx))
+    end
+    return expr_map
+end
+
+# `OptimizationBase` may already have `symbolify`d the expressions in place, turning the
+# `getindex` of an array element into `:getindex`, so both forms of the key are mapped.
+function _push_expr_map!(expr_map, v, target)
+    key = ModelingToolkitBase.toexpr(v)
+    push!(expr_map, key => target)
+    key isa Expr && push!(expr_map, symbolify!(deepcopy(key)) => target)
+    return expr_map
+end
+
+function _scalar_elements(var)
+    elements = Symbolics.scalarize(var)
+    return elements isa AbstractArray ? vec(elements) : [elements]
 end
 
 """
@@ -304,8 +449,7 @@ Replaces every expression `:p[i]` with its numeric value from `p`
 _replace_parameter_indices!(expr, p) = expr
 function _replace_parameter_indices!(expr::Expr, p)
     if expr.head == :ref && expr.args[1] == :p
-        tunable, _, _ = SciMLStructures.canonicalize(SciMLStructures.Tunable(), p)
-        p_ = tunable[expr.args[2]]
+        p_ = parameter_values(p, expr.args[2])
         (!isa(p_, Real) || isnan(p_) || isinf(p_)) &&
             throw(ArgumentError("Expected parameters to be real valued: $(expr.args[2]) => $p_"))
         return p_
@@ -322,7 +466,7 @@ Replaces calls like `:(getindex, 1, :x)` with `:(x[1])`
 repl_getindex!(expr::T) where {T} = expr
 function repl_getindex!(expr::Expr)
     if expr.head == :call && expr.args[1] == :getindex
-        return Expr(:ref, expr.args[2], expr.args[3])
+        return Expr(:ref, expr.args[2:end]...)
     end
     for i in 1:length(expr.args)
         expr.args[i] = repl_getindex!(expr.args[i])
@@ -374,14 +518,20 @@ function generate_exprs(prob::OptimizationProblem)
 end
 
 function process_system_exprs(prob::OptimizationProblem, f::OptimizationFunction)
+    return process_system_exprs(f, prob.lcons, prob.ucons)
+end
+
+function process_system_exprs(f::OptimizationFunction, lcons, ucons)
     @assert f.sys !== nothing
-    expr_map = get_expr_map(prob.f.sys)
+    expr_map = get_expr_map(f.sys)
     expr = convert_to_expr(f.expr, expr_map; expand_expr = false)
     expr = repl_getindex!(expr)
-    cons = MTK.constraints(f.sys)
-    cons_expr = Vector{Expr}(undef, length(cons))
-    Threads.@sync for i in eachindex(cons)
-        Threads.@spawn if prob.lcons[i] == prob.ucons[i] == 0
+    # One entry per row of the constraint function: an array-valued constraint of
+    # `f.sys` contributes one row per element, so `constraints(f.sys)` can be shorter.
+    ncons = f.cons_expr === nothing ? 0 : length(f.cons_expr)
+    cons_expr = Vector{Expr}(undef, ncons)
+    Threads.@sync for i in 1:ncons
+        Threads.@spawn if lcons[i] == ucons[i] == 0
             cons_expr[i] = Expr(
                 :call, :(==),
                 repl_getindex!(
@@ -411,6 +561,12 @@ end
 
 include("nlp.jl")
 include("moi.jl")
+
+function SciMLBase.__solve(cache::Union{MOIOptimizationCache, MOIOptimizationNLPCache})
+    return _restoring_maxiters(cache.opt, cache.solver_args) do
+        _solve_moi(cache)
+    end
+end
 
 function SciMLBase.has_init(
         alg::Union{

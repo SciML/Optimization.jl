@@ -1,15 +1,13 @@
 module OptimizationMadNLP
 
-using Reexport
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
 # which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
-import SciMLBase
+using OptimizationBase: OptimizationBase, OptimizationCache, DEFAULT_CALLBACK
+using SciMLBase: SciMLBase
 using SciMLLogging: @SciMLMessage
-using OptimizationBase: DEFAULT_CALLBACK
 using OptimizationNLPModels: NLPModelsAdaptor, build_nlpmodel_meta
-using MadNLP
-using NLPModels
+using MadNLP: MadNLP
+using NLPModels: NLPModels
 
 export MadNLPOptimizer
 
@@ -202,13 +200,13 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: MadNLPOptimi
     meta, options = __map_optimizer_args(
         cache,
         cache.opt;
-        abstol = cache.solver_args.abstol,
-        reltol = cache.solver_args.reltol,
-        maxiters = maxiters,
-        maxtime = maxtime,
+        cache.solver_args.abstol,
+        cache.solver_args.reltol,
+        maxiters,
+        maxtime,
         verbose = get(cache.solver_args, :verbose, false),
-        progress = cache.progress,
-        callback = cache.callback
+        cache.progress,
+        cache.callback
     )
 
     nlp = NLPModelsAdaptor(cache, meta, NLPModels.Counters())

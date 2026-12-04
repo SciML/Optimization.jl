@@ -14,8 +14,34 @@ Pkg.add("OptimizationMOI");
 
 ## Details
 
-As of now, the `Optimization` interface to `MathOptInterface` implements only
-the `maxtime` common keyword argument.
+The `Optimization` interface to `MathOptInterface` implements the `maxtime` and
+`maxiters` common keyword arguments. `maxiters` sets a solver-specific stopping
+budget, for the solvers listed below, identified by their `MOI.SolverName`; other
+solvers ignore it with a message. For NLopt, the budget is measured in objective
+evaluations. Non-integer values are rounded, and positive values are at least 1.
+A limit set through the solver's own option, as a keyword argument or in
+`OptimizerWithAttributes`, takes precedence over `maxiters`.
+
+`maxiters` applies to one solve. On an optimizer instance such as `Ipopt.Optimizer()`,
+it overrides a limit set on the instance for that solve, after which the instance gets
+its previous limit back, or the solver's default limit if none was set.
+
+| Solver     | Option set by `maxiters`         |
+|:---------- |:-------------------------------- |
+| Ipopt      | `max_iter`                       |
+| NLopt      | `maxeval`                        |
+| Gurobi     | `IterationLimit`                 |
+| CPLEX      | `CPX_PARAM_ITLIM`                |
+| MOSEK      | `MSK_IPAR_INTPNT_MAX_ITERATIONS` |
+| OSQP       | `max_iter`                       |
+| ECOS       | `maxit`                          |
+| SCS        | `max_iters`                      |
+| COSMO      | `max_iter`                       |
+
+The Gurobi and CPLEX options limit only simplex iterations, and the MOSEK option limits
+only interior-point iterations. Other algorithms of those solvers, such as the barrier
+method of Gurobi and CPLEX, are not limited by `maxiters`; set their limits through the
+solver's own options.
 
 `OptimizationMOI` supports an argument `mtkize` which takes a boolean (default to `false`)
 that allows automatic symbolic expression generation, this allows using any AD backend with
@@ -77,9 +103,13 @@ _p = [1.0, 100.0]
 f = OptimizationFunction(rosenbrock, ADTypes.AutoForwardDiff())
 prob = OptimizationProblem(f, x0, _p)
 
-opt = OptimizationMOI.MOI.OptimizerWithAttributes(Juniper.Optimizer,
-    "nl_solver" => OptimizationMOI.MOI.OptimizerWithAttributes(Ipopt.Optimizer,
-        "print_level" => 0))
+opt = OptimizationMOI.MOI.OptimizerWithAttributes(
+    Juniper.Optimizer,
+    "nl_solver" => OptimizationMOI.MOI.OptimizerWithAttributes(
+        Ipopt.Optimizer,
+        "print_level" => 0
+    )
+)
 sol = solve(prob, opt)
 ```
 
@@ -104,17 +134,25 @@ w = [5.0, 4.0, 3.0, 2.0]
 W = 4.0
 u0 = [0.0, 0.0, 0.0, 1.0]
 
-optfun = OptimizationFunction((u, p) -> -v'u, cons = (res, u, p) -> res .= w'u,
-    ADTypes.AutoForwardDiff())
+optfun = OptimizationFunction(
+    (u, p) -> -v'u, cons = (res, u, p) -> res .= w'u,
+    ADTypes.AutoForwardDiff()
+)
 
-optprob = OptimizationProblem(optfun, u0; lb = zero.(u0), ub = one.(u0),
+optprob = OptimizationProblem(
+    optfun, u0; lb = zero.(u0), ub = one.(u0),
     int = ones(Bool, length(u0)),
-    lcons = [-Inf;], ucons = [W;])
+    lcons = [-Inf;], ucons = [W;]
+)
 
-nl_solver = OptimizationMOI.MOI.OptimizerWithAttributes(Ipopt.Optimizer,
-    "print_level" => 0)
-minlp_solver = OptimizationMOI.MOI.OptimizerWithAttributes(Juniper.Optimizer,
-    "nl_solver" => nl_solver)
+nl_solver = OptimizationMOI.MOI.OptimizerWithAttributes(
+    Ipopt.Optimizer,
+    "print_level" => 0
+)
+minlp_solver = OptimizationMOI.MOI.OptimizerWithAttributes(
+    Juniper.Optimizer,
+    "nl_solver" => nl_solver
+)
 
 res = solve(optprob, minlp_solver)
 ```

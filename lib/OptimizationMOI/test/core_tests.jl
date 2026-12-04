@@ -1,8 +1,10 @@
 using OptimizationMOI, OptimizationBase, Ipopt, NLopt, Zygote, ModelingToolkitBase, ReverseDiff
 using AmplNLWriter, Ipopt_jll, Juniper, HiGHS, MathOptInterface
-using Test, SparseArrays
+using SafeTestsets, Test, SparseArrays
 
 import MathOptInterface
+
+include("integer_power_tests.jl")
 
 function _test_sparse_derivatives_hs071(backend, optimizer)
     function objective(x, ::Any)
@@ -115,6 +117,16 @@ end
 
     @test 60 > sol.stats.time > 0
     @test sol.stats.iterations == 5
+
+    @testset "maxtime takes precedence over native time limits" begin
+        time_limit = MathOptInterface.TimeLimitSec()
+        opt = MathOptInterface.OptimizerWithAttributes(Ipopt.Optimizer, time_limit => 10.0)
+        sol = solve(prob, opt; maxtime = 2.0, print_level = 0)
+        @test MathOptInterface.get(sol.original, time_limit) == 2.0
+
+        sol = solve(prob, Ipopt.Optimizer(); maxtime = 2.0, max_wall_time = 10.0, print_level = 0)
+        @test MathOptInterface.get(sol.original, time_limit) == 2.0
+    end
 
     sol = solve(
         prob,
@@ -267,6 +279,17 @@ end
     end
 end
 
+@testset "common interface through the OptimizationMOI namespace" begin
+    @variables x
+    @parameters a = 1.0
+    @named sys = OptimizationSystem((x - a)^2, [x], [a])
+    prob = OptimizationProblem(complete(sys), [x => 0.0]; grad = true, hess = true)
+    @test OptimizationMOI.solve(prob, Ipopt.Optimizer(); print_level = 0).u ≈ [1.0]
+    cache = OptimizationMOI.init(prob, Ipopt.Optimizer(); print_level = 0)
+    @test OptimizationMOI.solve!(cache).u ≈ [1.0]
+    @test isdefined(OptimizationMOI, :reinit!)
+end
+
 @testset "verbose kwarg" begin
     rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
     optprob = OptimizationFunction(rosenbrock, AutoZygote())
@@ -324,6 +347,98 @@ end
     sol.u
 end
 
+@testset "expression graph with array unknowns and parameters" begin
+    @variables z[1:2] u v
+    @parameters M[1:2, 1:2] c
+    sys = complete(
+        System(
+            Equation[], [z], []; costs = [z[1]^2 + z[2]^2],
+            constraints = [z[1] ~ 1.0, z[2] ~ 2.0], name = :sys
+        )
+    )
+    prob = OptimizationProblem(sys, [z => [0.0, 0.0]])
+    sol = solve(prob, AmplNLWriter.Optimizer(Ipopt_jll.amplexe))
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u ≈ [1.0, 2.0] atol = 1.0e-6
+
+    # the array parameter `M` precedes `c`, so neither may be read by its position in
+    # `parameters(sys)`
+    sys = complete(
+        System(
+            Equation[], [u, v], [M, c]; costs = [(u - 1.0)^2 + (v - 1.0)^2],
+            constraints = [v ≲ M[1, 2], u ≲ c], name = :sys
+        )
+    )
+    prob = OptimizationProblem(
+        sys, [u => 0.0, v => 0.0, M => [0.1 0.5; 0.9 0.7], c => 0.25]
+    )
+    sol = solve(prob, AmplNLWriter.Optimizer(Ipopt_jll.amplexe))
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u ≈ [0.25, 0.5] atol = 1.0e-6
+
+    # array-valued constraint: one constraint equation expands to two cons_expr rows
+    @variables u2 v2
+    sys = complete(
+        System(
+            Equation[], [u2, v2], []; costs = [u2^2 + v2^2],
+            constraints = [[u2, v2] ~ [1.0, 2.0]], name = :sys
+        )
+    )
+    prob = OptimizationProblem(sys, [u2 => 0.0, v2 => 0.0])
+    sol = solve(prob, AmplNLWriter.Optimizer(Ipopt_jll.amplexe))
+    @test sol.retcode == ReturnCode.Success
+    @test sol.u ≈ [1.0, 2.0] atol = 1.0e-6
+end
+
+@testset "non-Vector AbstractVector cons_expr through MOI NLP" begin
+    # A non-Vector AbstractVector{Expr} cons_expr must remain usable through MOI NLP
+    # (lazy SymbolifiedExprs is AbstractVector{Expr}, not Vector{Expr}). AmplNLWriter
+    # reads cons_expr as bound-baked `:call`/`:comparison` forms (same as
+    # process_system_exprs); Ipopt uses the numeric hess/grad/cons path.
+    struct MyExprs <: AbstractVector{Expr}
+        exprs::Vector{Expr}
+    end
+    Base.size(r::MyExprs) = size(r.exprs)
+    Base.getindex(r::MyExprs, i::Int) = r.exprs[i]
+
+    # AbstractVector{Any} holding Exprs must eagerly symbolify to Vector{Expr} so the
+    # NLP evaluator can store them (lazy wrap would yield SymbolifiedExprs{Any,…}).
+    struct AnyExprs <: AbstractVector{Any}
+        exprs::Vector{Any}
+    end
+    Base.size(r::AnyExprs) = size(r.exprs)
+    Base.getindex(r::AnyExprs, i::Int) = r.exprs[i]
+
+    baked = Expr(:call, :(==), :(x[1] + x[2] - 1.0), 0)
+    function mkf(ce)
+        OptimizationFunction(
+            (x, p) -> sum(abs2, x), NoAD();
+            grad = (G, x, p) -> (G .= 2 .* x),
+            hess = (H, x, p) -> (H[1, 1] = 2; H[2, 2] = 2; H[1, 2] = H[2, 1] = 0),
+            cons = (res, x, p) -> (res[1] = x[1] + x[2] - 1),
+            cons_j = (J, x, p) -> (J .= 1),
+            cons_h = [(H, x, p) -> fill!(H, 0)],
+            expr = :(x[1]^2 + x[2]^2),
+            cons_expr = ce
+        )
+    end
+
+    for ce in (MyExprs([baked]), AnyExprs(Any[baked]))
+        f = mkf(ce)
+        f2 = OptimizationBase.instantiate_function(f, [0.0, 0.0], NoAD(), nothing, 1)
+        @test f2.cons_expr isa AbstractVector{Expr}
+        prob = OptimizationProblem(f, [0.0, 0.0]; lcons = [0.0], ucons = [0.0])
+
+        sol = solve(prob, Ipopt.Optimizer())
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u ≈ [0.5, 0.5] atol = 1.0e-6
+
+        sol = solve(prob, AmplNLWriter.Optimizer(Ipopt_jll.amplexe))
+        @test sol.retcode == ReturnCode.Success
+        @test sol.u ≈ [0.5, 0.5] atol = 1.0e-6
+    end
+end
+
 @testset "tutorial" begin
     rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
     x0 = zeros(2)
@@ -333,7 +448,7 @@ end
 
     optprob = OptimizationFunction(
         rosenbrock, AutoSymbolics();
-        cons = cons
+        cons
     )
     prob = OptimizationProblem(optprob, x0, _p, lcons = [1.0, 0.5], ucons = [1.0, 0.5])
     sol = solve(prob, AmplNLWriter.Optimizer(Ipopt_jll.amplexe))
@@ -360,8 +475,199 @@ end
 
     optprob = OptimizationFunction(
         rosenbrock, AutoForwardDiff();
-        cons = cons, lag_h = lagh, lag_hess_prototype
+        cons, lag_h = lagh, lag_hess_prototype
     )
     prob = OptimizationProblem(optprob, x0, _p, lcons = [1.0, 0.5], ucons = [1.0, 0.5])
     sol = solve(prob, Ipopt.Optimizer())
 end
+
+struct MockOptimizer <: MathOptInterface.AbstractOptimizer end
+# Its type name contains a listed solver name, its `SolverName` is an unlisted one.
+struct IpoptNamedOptimizer <: MathOptInterface.AbstractOptimizer end
+MathOptInterface.get(::IpoptNamedOptimizer, ::MathOptInterface.SolverName) = "HiGHS"
+for T in (MockOptimizer, IpoptNamedOptimizer)
+    @eval MathOptInterface.is_empty(::$T) = true
+    @eval MathOptInterface.supports_incremental_interface(::$T) = true
+end
+
+struct MockMaxIterAttr <: MathOptInterface.AbstractOptimizerAttribute end
+
+mutable struct MockTypedLimitOptimizer <: MathOptInterface.AbstractOptimizer
+    max_iter::Int
+    nlp::Bool
+end
+MockTypedLimitOptimizer(; nlp = false) = MockTypedLimitOptimizer(4000, nlp)
+MathOptInterface.is_empty(::MockTypedLimitOptimizer) = true
+MathOptInterface.empty!(::MockTypedLimitOptimizer) = nothing
+MathOptInterface.supports_incremental_interface(::MockTypedLimitOptimizer) = true
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.SolverName) = "OSQP"
+MathOptInterface.supports(opt::MockTypedLimitOptimizer, ::MathOptInterface.NLPBlock) = opt.nlp
+function MathOptInterface.supports(
+        ::MockTypedLimitOptimizer,
+        ::MathOptInterface.ObjectiveFunction{MathOptInterface.ScalarAffineFunction{Float64}},
+    )
+    return true
+end
+MathOptInterface.supports(::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveSense) = true
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveSense,
+        ::MathOptInterface.OptimizationSense,
+    )
+    return nothing
+end
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer,
+        ::MathOptInterface.ObjectiveFunction{MathOptInterface.ScalarAffineFunction{Float64}},
+        ::MathOptInterface.ScalarAffineFunction{Float64},
+    )
+    return nothing
+end
+function MathOptInterface.set(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.NLPBlock,
+        ::MathOptInterface.NLPBlockData,
+    )
+    return nothing
+end
+function MathOptInterface.add_variables(::MockTypedLimitOptimizer, n::Int)
+    return MathOptInterface.VariableIndex.(1:n)
+end
+function MathOptInterface.set(opt::MockTypedLimitOptimizer, ::MockMaxIterAttr, v)
+    opt.max_iter = Int(v)
+    return nothing
+end
+MathOptInterface.get(opt::MockTypedLimitOptimizer, ::MockMaxIterAttr) = opt.max_iter
+function MathOptInterface.set(
+        opt::MockTypedLimitOptimizer, attr::MathOptInterface.RawOptimizerAttribute, v,
+    )
+    attr.name == "max_iter" && (opt.max_iter = Int(v))
+    return nothing
+end
+function MathOptInterface.get(
+        opt::MockTypedLimitOptimizer, attr::MathOptInterface.RawOptimizerAttribute,
+    )
+    attr.name == "max_iter" && return opt.max_iter
+    throw(MathOptInterface.GetAttributeNotAllowed(attr))
+end
+MathOptInterface.optimize!(::MockTypedLimitOptimizer) = nothing
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.ResultCount) = 1
+function MathOptInterface.get(
+        ::MockTypedLimitOptimizer, ::MathOptInterface.VariablePrimal,
+        ::MathOptInterface.VariableIndex,
+    )
+    return 0.0
+end
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.ObjectiveValue) = 0.0
+MathOptInterface.get(::MockTypedLimitOptimizer, ::MathOptInterface.SolveTimeSec) = 0.0
+function MathOptInterface.get(
+        opt::MockTypedLimitOptimizer, ::MathOptInterface.TerminationStatus,
+    )
+    return opt.max_iter <= 1 ? MathOptInterface.ITERATION_LIMIT : MathOptInterface.OPTIMAL
+end
+
+@testset "common maxiters interface" begin
+    rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
+    optprob = OptimizationFunction(rosenbrock, AutoZygote())
+    # Ipopt takes 14 iterations and NLopt's LD_LBFGS more than 5 evaluations here.
+    prob = OptimizationProblem(optprob, zeros(2), [1.0, 100.0])
+
+    for maxiters in (5, 5.2)
+        sol = solve(prob, Ipopt.Optimizer(); maxiters, print_level = 0)
+        @test sol.stats.iterations == 5
+        @test sol.retcode == ReturnCode.MaxIters
+    end
+
+    cache = init(prob, Ipopt.Optimizer(); maxiters = 3, print_level = 0)
+    sol = solve!(cache)
+    @test sol.stats.iterations == 3
+
+    sol = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxiters = 5)
+    @test sol.retcode == ReturnCode.MaxIters
+
+    bridged = MathOptInterface.instantiate(Ipopt.Optimizer; with_bridge_type = Float64)
+    sol = solve(prob, bridged; maxiters = 5, print_level = 0)
+    @test sol.stats.iterations == 5
+
+    @testset "positive limits are at least 1" begin
+        sol = solve(prob, Ipopt.Optimizer(); maxiters = 0.25, print_level = 0)
+        @test sol.stats.iterations == 1
+        sol = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxiters = 0.25)
+        one_eval = solve(prob, NLopt.Optimizer(); algorithm = :LD_LBFGS, maxeval = 1)
+        @test sol.retcode == ReturnCode.MaxIters
+        @test sol.u == one_eval.u
+    end
+
+    @testset "the limit is scoped to one solve" begin
+        max_iter = MathOptInterface.RawOptimizerAttribute("max_iter")
+        opt = Ipopt.Optimizer()
+        sol = solve(prob, opt; maxiters = 2, print_level = 0)
+        @test sol.retcode == ReturnCode.MaxIters
+        sol = solve(prob, opt)
+        @test sol.stats.iterations == 14
+        @test sol.retcode == ReturnCode.Success
+
+        MathOptInterface.set(opt, max_iter, 7)
+        sol = solve(prob, opt; maxiters = 2)
+        @test sol.stats.iterations == 2
+        @test MathOptInterface.get(opt, max_iter) == 7
+
+        opt = NLopt.Optimizer()
+        sol = solve(prob, opt; algorithm = :LD_LBFGS, maxiters = 5)
+        @test sol.retcode == ReturnCode.MaxIters
+        sol = solve(prob, opt; algorithm = :LD_LBFGS)
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    @testset "solver-specific limits take precedence" begin
+        sol = solve(prob, Ipopt.Optimizer(); maxiters = 100, max_iter = 2, print_level = 0)
+        @test sol.stats.iterations == 2
+        opt = MathOptInterface.OptimizerWithAttributes(
+            Ipopt.Optimizer, "max_iter" => 2, "print_level" => 0
+        )
+        sol = solve(prob, opt; maxiters = 100)
+        @test sol.stats.iterations == 2
+
+        typed_opt = MathOptInterface.OptimizerWithAttributes(
+            MockTypedLimitOptimizer, MockMaxIterAttr() => 1
+        )
+        mapped = OptimizationMOI.__map_optimizer_args(typed_opt; maxiters = 100)
+        @test MathOptInterface.get(mapped, MathOptInterface.RawOptimizerAttribute("max_iter")) == 1
+        @test MathOptInterface.get(mapped, MockMaxIterAttr()) == 1
+
+        moi_prob = OptimizationProblem(
+            OptimizationFunction((x, p) -> x[1], AutoSymbolics()), [0.0]
+        )
+        sol_moi = solve(moi_prob, typed_opt; maxiters = 100)
+        @test sol_moi.retcode == ReturnCode.MaxIters
+        @test MathOptInterface.get(
+            sol_moi.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 1
+
+        sol_kw = solve(moi_prob, typed_opt; maxiters = 100, max_iter = 2)
+        @test sol_kw.retcode == ReturnCode.Success
+        @test MathOptInterface.get(
+            sol_kw.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 2
+
+        typed_nlp_opt = MathOptInterface.OptimizerWithAttributes(
+            () -> MockTypedLimitOptimizer(nlp = true), MockMaxIterAttr() => 1
+        )
+        sol_nlp = solve(prob, typed_nlp_opt; maxiters = 100)
+        @test sol_nlp.retcode == ReturnCode.MaxIters
+        @test MathOptInterface.get(
+            sol_nlp.original, MathOptInterface.RawOptimizerAttribute("max_iter")
+        ) == 1
+    end
+
+    @testset "unmapped solver: $(nameof(T))" for T in (MockOptimizer, IpoptNamedOptimizer)
+        @test_logs (:info, r"maxiters argument is currently not used") OptimizationMOI.__map_optimizer_args(
+            T(); maxiters = 10
+        )
+        @test_logs OptimizationMOI.__map_optimizer_args(
+            T(); maxiters = 10, verbose = false
+        )
+    end
+end
+
+@safetestset "despecialization" include("despecialize_tests.jl")
+
+include("dynamic_coefficients_tests.jl")

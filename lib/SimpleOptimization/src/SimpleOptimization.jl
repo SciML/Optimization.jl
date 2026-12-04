@@ -1,22 +1,23 @@
 module SimpleOptimization
 
-using Reexport
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
 # which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
-using SciMLBase
-using SciMLBase: _unwrap_val
-using SimpleNonlinearSolve
-using ADTypes
-using LinearAlgebra
-using CommonSolve
+using OptimizationBase: OptimizationBase, OptimizationCache, OptimizationFunction,
+    OptimizationProblem
+using SciMLBase: SciMLBase, NonlinearProblem, _unwrap_val
+using SimpleNonlinearSolve: SimpleBroyden, SimpleNewtonRaphson
+using ADTypes: ADTypes
+using LinearAlgebra: I, Symmetric, diag, diagind, dot, eigen, mul!, norm, qr!
+using CommonSolve: CommonSolve, solve
 using LineSearch: StrongWolfeLineSearch
 
 abstract type SimpleOptimizationAlgorithm end
 
 """
-    SimpleLBFGS(; threshold::Union{Val, Int} = Val(10),
-                linesearch = StrongWolfeLineSearch(; maxiters = 50, zoom_maxiters = 50))
+    SimpleLBFGS(;
+        threshold::Union{Val, Int} = Val(10),
+        linesearch = StrongWolfeLineSearch(; maxiters = 50, zoom_maxiters = 50)
+    )
 
 A lightweight, loop-unrolled Limited-memory BFGS (L-BFGS) optimization algorithm.
 This algorithm is designed for small-scale optimization problems where low overhead
@@ -365,10 +366,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleLBFGS}
     ls isa StrongWolfeLineSearch ||
         throw(ArgumentError("SimpleLBFGS requires a StrongWolfeLineSearch"))
     typed_linesearch = StrongWolfeLineSearch(;
-        autodiff = ls.autodiff,
+        ls.autodiff,
         c1 = T(ls.c1), c2 = T(ls.c2),
         α_init = T(ls.α_init), α_max = T(ls.α_max),
-        maxiters = ls.maxiters, zoom_maxiters = ls.zoom_maxiters
+        ls.maxiters, ls.zoom_maxiters
     )
 
     lb = cache.lb === nothing ? nothing : convert(U, cache.lb)
@@ -381,7 +382,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleLBFGS}
     )
     return SciMLBase.build_solution(
         cache, cache.opt, u, objective;
-        retcode = retcode,
+        retcode,
         stats = OptimizationBase.OptimizationStats(; iterations = iters, time = time() - t0)
     )
 end
@@ -405,9 +406,9 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleBFGS}
     nlsol = solve(
         nlprob,
         SimpleBroyden(; linesearch = nothing);
-        maxiters = maxiters,
-        abstol = abstol,
-        reltol = reltol
+        maxiters,
+        abstol,
+        reltol
     )
     θ = nlsol.u
 
@@ -421,8 +422,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleBFGS}
         θ,
         cache.f(θ, cache.p);
         original = nlsol,
-        retcode = nlsol.retcode,
-        stats = stats
+        nlsol.retcode,
+        stats
     )
 end
 
@@ -465,8 +466,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleGradie
         cache, cache.opt,
         θ,
         cache.f(θ, cache.p);
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -489,9 +490,9 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleNewton
     nlsol = solve(
         nlprob,
         SimpleNewtonRaphson();
-        maxiters = maxiters,
-        abstol = abstol,
-        reltol = reltol
+        maxiters,
+        abstol,
+        reltol
     )
     θ = nlsol.u
 
@@ -505,14 +506,16 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleNewton
         θ,
         cache.f(θ, cache.p);
         original = nlsol,
-        retcode = nlsol.retcode,
-        stats = stats
+        nlsol.retcode,
+        stats
     )
 end
 
 """
-    SimpleSOAP(; eta=3e-3, beta=(0.95, 0.95), shampoo_beta=-1.0, epsilon=1e-8,
-                 freq=10, max_dim=10000, weight_decay=0.01)
+    SimpleSOAP(;
+        eta = 3.0e-3, beta = (0.95, 0.95), shampoo_beta = -1.0, epsilon = 1.0e-8,
+        freq = 10, max_dim = 10000, weight_decay = 0.01
+    )
 
 SOAP optimizer (ShampoO with Adam in the Preconditioner's eigenbasis).
 For matrix-valued parameters, runs AdamW in the eigenbasis of Shampoo's
@@ -594,7 +597,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleSOAP}
         θ,
         cache.f(θ, cache.p);
         retcode = SciMLBase.ReturnCode.MaxIters,
-        stats = stats
+        stats
     )
 end
 

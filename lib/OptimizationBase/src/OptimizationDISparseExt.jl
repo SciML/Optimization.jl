@@ -9,8 +9,10 @@ import DifferentiationInterface: prepare_gradient, prepare_hessian, prepare_hvp,
     value_and_gradient, value_derivative_and_second_derivative,
     gradient!, hessian!, hvp!, jacobian!, gradient, hessian,
     hvp, jacobian
-using ADTypes
-using SparseConnectivityTracer, SparseMatrixColorings
+using ADTypes: ADTypes, AbstractADType
+using SparseConnectivityTracer: SparseConnectivityTracer, TracerSparsityDetector
+using SparseMatrixColorings: SparseMatrixColorings, GreedyColoringAlgorithm,
+    sparsity_pattern
 
 function instantiate_function(
         f::OptimizationFunction{true}, x, adtype::ADTypes.AutoSparse{<:AbstractADType},
@@ -19,6 +21,16 @@ function instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return _instantiate_requested(
+        _instantiate_function, f, x, adtype, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{true}, x, adtype::ADTypes.AutoSparse{<:AbstractADType}, p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = generate_sparse_adtype(adtype)
     Tx0 = typeof(x)
     Tp0 = typeof(p)
@@ -191,7 +203,7 @@ function instantiate_function(
     cons_oop_p = if _any_ad_jac
         let f = f, num_cons = num_cons
             function (x, p)
-                res = Vector{_cons_out_eltype(x, p)}(undef, num_cons)
+                res = zeros(_cons_out_eltype(x, p), num_cons)
                 f.cons(res, x, p)
                 return res
             end
@@ -373,21 +385,21 @@ function instantiate_function(
     end
     return OptimizationFunction{true}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         cons_vjp = cons_vjp!, cons_jvp = cons_jvp!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
+        lag_hess_prototype,
         lag_hess_colorvec = lag_hess_colors,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
@@ -408,6 +420,16 @@ function instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return _instantiate_requested(
+        _instantiate_function, f, x, adtype, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{false}, x, adtype::ADTypes.AutoSparse{<:AbstractADType}, p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = generate_sparse_adtype(adtype)
     Tx0 = typeof(x)
     Tp0 = typeof(p)
@@ -686,21 +708,21 @@ function instantiate_function(
     end
     return OptimizationFunction{false}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         cons_vjp = cons_vjp!, cons_jvp = cons_jvp!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
+        lag_hess_prototype,
         lag_hess_colorvec = lag_hess_colors,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
