@@ -98,7 +98,15 @@ import SciMLBase
 
         cache = OptimizationBase.reinit!(cache; p = [2.0])
         sol = OptimizationBase.solve!(cache)
-        @test_broken sol.u ≈ [2.0] atol = 1.0e-3
+        @test sol.u ≈ [2.0] atol = 1.0e-3
+
+        # No AD, user-supplied gradient: gradient and objective must both see the new `p`.
+        grad!(G, x, p) = (G[1] = -2 * (p[1] - x[1]); nothing)
+        prob = OptimizationProblem(OptimizationFunction(objective; grad = grad!), x0, p)
+        cache = OptimizationBase.init(prob, Optimisers.Adam(0.1), maxiters = 1000)
+        @test OptimizationBase.solve!(cache).u ≈ [1.0] atol = 1.0e-3
+        cache = OptimizationBase.reinit!(cache; p = [2.0])
+        @test OptimizationBase.solve!(cache).u ≈ [2.0] atol = 1.0e-3
     end
 
     @testset "callback" begin
