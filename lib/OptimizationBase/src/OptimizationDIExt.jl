@@ -70,37 +70,28 @@ end
         end
     end
 end
-@inline function _iip_hess_clos(_prep_hess, f, adtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
-    return let _prep_hess = _prep_hess, f = f, adtype = adtype, p = p
+@inline function _iip_hess_clos(_prep_hess, f, soadtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
+    return let _prep_hess = _prep_hess, f = f, soadtype = soadtype, p = p
         function (res, θ, p = p)
             return if _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
-                hessian!(f.f, res, _prep_hess, adtype, θ, Constant(p))
+                hessian!(f.f, res, _prep_hess, soadtype, θ, Constant(p))
             else
-                hessian!(f.f, res, adtype, θ, Constant(p))
+                hessian!(f.f, res, soadtype, θ, Constant(p))
             end
         end
     end
 end
-@inline function _oop_hess_clos(_prep_hess, f, adtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
-    return let _prep_hess = _prep_hess, f = f, adtype = adtype, p = p
+@inline function _oop_hess_clos(_prep_hess, f, soadtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
+    return let _prep_hess = _prep_hess, f = f, soadtype = soadtype, p = p
         function (θ, p = p)
             return if _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
-                hessian(f.f, _prep_hess, adtype, θ, Constant(p))
+                hessian(f.f, _prep_hess, soadtype, θ, Constant(p))
             else
-                hessian(f.f, adtype, θ, Constant(p))
+                hessian(f.f, soadtype, θ, Constant(p))
             end
         end
     end
 end
-
-_fgh_hess_adtype(backend, soadtype) = soadtype
-function _fgh_hess_adtype(backend::ADTypes.AutoFiniteDiff, soadtype)
-    (; fdtype, relstep, absstep, dir) = backend
-    forward = fdtype === Val(:forward) || fdtype === Val{:forward}
-    # An explicitly configured forward stencil also controls the Hessian direction.
-    return forward && (relstep !== nothing || absstep !== nothing || dir != true) ? soadtype : backend
-end
-
 @inline function _iip_fgh_clos(_prep_hess, f, soadtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
     return let _prep_hess = _prep_hess, f = f, soadtype = soadtype, p = p
         function (G, H, θ, p = p)
@@ -314,15 +305,6 @@ end
     return Tp <: Number ? promote_type(Tu, Tp) : Tu
 end
 
-# Enzyme differentiates this wrapper, so inspect element types without a recursive dual search.
-@inline function _lag_cons_out_eltype(x, p)
-    Tu = eltype(x)
-    p isa Union{SciMLBase.NullParameters, Nothing} && return Tu
-    return _lag_cons_out_eltype(Tu, eltype(p))
-end
-
-@inline _lag_cons_out_eltype(::Type{T}, ::Type) where {T} = T
-
 function instantiate_function(
         f::OptimizationFunction{true}, x, ::ADTypes.AutoSparse{<:ADTypes.AutoSymbolics},
         args...; kwargs...
@@ -339,26 +321,23 @@ function instantiate_function(
     return instantiate_function(f, x, ADTypes.AutoSymbolics(), p, args...; kwargs...)
 end
 function instantiate_function(
-        f::OptimizationFunction{true}, x, backend::ADTypes.AbstractADType,
+        f::OptimizationFunction{true}, x, adtype::ADTypes.AbstractADType,
         p = SciMLBase.NullParameters(), num_cons = 0;
         g = false, h = false, hv = false, fg = false, fgh = false,
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
     return _instantiate_requested(
-        _instantiate_function, f, x, backend, p, num_cons,
+        _instantiate_function, f, x, adtype, p, num_cons,
         (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
     )
 end
 
 function _instantiate_function(
-        f::OptimizationFunction{true}, x, backend::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
+        f::OptimizationFunction{true}, x, adtype::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
     ) where {flags}
     (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
-    adtype, soadtype = generate_adtype(backend)
-    generate_fgh = fgh == true && f.fgh === nothing
-    compose_fgh = generate_fgh &&
-        (backend isa ADTypes.AutoFiniteDiff || f.grad !== nothing || f.hess !== nothing)
+    adtype, soadtype = generate_adtype(adtype)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
     # vs the prep-free fallback (see the note above the imports).
@@ -403,11 +382,13 @@ function _instantiate_function(
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
 
-    _prep_hess = if (h == true && f.hess === nothing) || (generate_fgh && !compose_fgh)
+    # Create hessian closures with proper type stability
+    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
+
     hess = if h == true && f.hess === nothing
         _iip_hess_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif h == true
@@ -416,30 +397,7 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if compose_fgh
-        value_grad = if f.grad === nothing
-            prep = _prep_grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
-            _iip_fg_clos(prep, f, adtype, p, Tx0, Tp0)
-        else
-            function (G, θ, p)
-                f.grad(G, θ, p)
-                return f.f(θ, p)
-            end
-        end
-        fgh_hess = if f.hess === nothing
-            hess_adtype = _fgh_hess_adtype(backend, soadtype)
-            prep = _prep_hess !== nothing && hess_adtype === soadtype ?
-                _prep_hess : prepare_hessian(f.f, hess_adtype, x, Constant(p))
-            _iip_hess_clos(prep, f, hess_adtype, p, Tx0, Tp0)
-        else
-            (H, θ, p = p) -> f.hess(H, θ, p)
-        end
-        function (G, H, θ, p = p)
-            y = value_grad(G, θ, p)
-            fgh_hess(H, θ, p)
-            return y
-        end
-    elseif generate_fgh
+    fgh! = if fgh == true && f.fgh === nothing
         _iip_fgh_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif fgh == true
         (G, H, θ, p = p) -> f.fgh(G, H, θ, p)
@@ -484,22 +442,10 @@ function _instantiate_function(
         nothing
     end
 
-    _cons_oop_p = if f.cons !== nothing
-        let f = f, num_cons = num_cons
-            function (x, p)
-                res = zeros(_cons_out_eltype(x, p), num_cons)
-                f.cons(res, x, p)
-                return res
-            end
-        end
-    else
-        nothing
-    end
-
     cons_lagrangian = if f.cons !== nothing
         let f = f, num_cons = num_cons
             function (θ, λ, p)
-                res = zeros(_lag_cons_out_eltype(θ, p), num_cons)
+                res = zeros(eltype(θ), num_cons)
                 f.cons(res, θ, p)
                 return dot(λ, res)
             end
@@ -528,6 +474,24 @@ function _instantiate_function(
     _ad_jac_jvp = cons_jvp == true && f.cons !== nothing && f.cons_jvp === nothing &&
         f.cons_j === nothing && !_native_jvp(adtype)
     _any_ad_jac = _need_cons_jac || _ad_jac_vjp || _ad_jac_jvp
+
+    # A `p`-accepting out-of-place constraint wrapper, so the Jacobian can be evaluated
+    # at parameters other than the construction `p` — including duals pushed in by a
+    # sensitivity layer differentiating the constraint Jacobian w.r.t. `p` (the mixed
+    # ∂²cᵢ/∂x∂p term of the KKT residual). The prepared `cons_oop` bakes `p` in and
+    # exposes no parameter slot, so we cannot reuse it here. `_cons_out_eltype` picks the
+    # output eltype so duals propagate without poisoning it to `Union{}`.
+    _cons_oop_p = if _any_ad_jac
+        let f = f, num_cons = num_cons
+            function (x, p)
+                res = zeros(_cons_out_eltype(x, p), num_cons)
+                f.cons(res, x, p)
+                return res
+            end
+        end
+    else
+        nothing
+    end
 
     _prep_jac = _any_ad_jac ? prepare_jacobian(_cons_oop_p, adtype, x, Constant(p)) : nothing
     # Fills `J` at `θ` and the construction `p`, for the products built through the Jacobian.
@@ -575,21 +539,11 @@ function _instantiate_function(
     elseif _ad_jac_jvp
         _cons_jvp_through_jacobian(_ad_cons_jac!, zeros(eltype(x), num_cons, length(x)))
     else
-        cons_pushforward = if adtype isa ADTypes.AutoFiniteDiff
-            function (θ)
-                res = zeros(_cons_out_eltype(θ, p), num_cons)
-                applicable(f.cons, res, θ, p) || return cons_oop(θ)
-                f.cons(res, θ, p)
-                return res
-            end
-        else
-            cons_oop
-        end
         _prep_pushforward = prepare_pushforward(
-            cons_pushforward, adtype, x, (ones(eltype(x), length(x)),)
+            cons_oop, adtype, x, (ones(eltype(x), length(x)),)
         )
-        let cons_pushforward = cons_pushforward, _prep_pushforward = _prep_pushforward, adtype = adtype
-            (J, θ, v) -> only(pushforward!(cons_pushforward, (J,), _prep_pushforward, adtype, θ, (v,)))
+        let cons_oop = cons_oop, _prep_pushforward = _prep_pushforward, adtype = adtype
+            (J, θ, v) -> only(pushforward!(cons_oop, (J,), _prep_pushforward, adtype, θ, (v,)))
         end
     end
     conshess_sparsity = f.cons_hess_prototype
@@ -720,26 +674,23 @@ function instantiate_function(
 end
 
 function instantiate_function(
-        f::OptimizationFunction{false}, x, backend::ADTypes.AbstractADType,
+        f::OptimizationFunction{false}, x, adtype::ADTypes.AbstractADType,
         p = SciMLBase.NullParameters(), num_cons = 0;
         g = false, h = false, hv = false, fg = false, fgh = false,
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
     return _instantiate_requested(
-        _instantiate_function, f, x, backend, p, num_cons,
+        _instantiate_function, f, x, adtype, p, num_cons,
         (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
     )
 end
 
 function _instantiate_function(
-        f::OptimizationFunction{false}, x, backend::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
+        f::OptimizationFunction{false}, x, adtype::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
     ) where {flags}
     (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
-    adtype, soadtype = generate_adtype(backend)
-    generate_fgh = fgh == true && f.fgh === nothing
-    compose_fgh = generate_fgh &&
-        (backend isa ADTypes.AutoFiniteDiff || f.grad !== nothing || f.hess !== nothing)
+    adtype, soadtype = generate_adtype(adtype)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
     # vs the prep-free fallback (see the note above the imports).
@@ -747,7 +698,6 @@ function _instantiate_function(
     Tp0 = typeof(p)
 
     # Create gradient closures with proper type stability using let blocks.
-    _prep_grad = nothing
     grad = if g == true && f.grad === nothing
         _prep_grad = prepare_gradient(f.f, adtype, x, Constant(p))
         _oop_grad_clos(_prep_grad, f, adtype, p, Tx0, Tp0)
@@ -774,11 +724,13 @@ function _instantiate_function(
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
 
-    _prep_hess = if (h == true && f.hess === nothing) || (generate_fgh && !compose_fgh)
+    # Create hessian closures
+    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
+
     hess = if h == true && f.hess === nothing
         _oop_hess_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif h == true
@@ -787,26 +739,7 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if compose_fgh
-        value_grad = if f.grad === nothing
-            prep = _prep_grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
-            _oop_fg_clos(prep, f, adtype, p, Tx0, Tp0)
-        else
-            (θ, p) -> (f.f(θ, p), f.grad(θ, p))
-        end
-        fgh_hess = if f.hess === nothing
-            hess_adtype = _fgh_hess_adtype(backend, soadtype)
-            prep = _prep_hess !== nothing && hess_adtype === soadtype ?
-                _prep_hess : prepare_hessian(f.f, hess_adtype, x, Constant(p))
-            _oop_hess_clos(prep, f, hess_adtype, p, Tx0, Tp0)
-        else
-            (θ, p = p) -> f.hess(θ, p)
-        end
-        function (θ, p = p)
-            y, G = value_grad(θ, p)
-            return y, G, fgh_hess(θ, p)
-        end
-    elseif generate_fgh
+    fgh! = if fgh == true && f.fgh === nothing
         _oop_fgh_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif fgh == true
         (θ, p = p) -> f.fgh(θ, p)
