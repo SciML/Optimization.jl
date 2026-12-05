@@ -1,6 +1,6 @@
 struct MOIOptimizationCache{
         F <: OptimizationFunction, RC, LB, UB, I, S, EX,
-        CEX, O,
+        CEX, O, R,
     } <: SciMLBase.AbstractOptimizationCache
     f::F
     reinit_cache::RC
@@ -12,9 +12,11 @@ struct MOIOptimizationCache{
     cons_expr::CEX
     opt::O
     solver_args::NamedTuple
+    dual_start::Ref{Union{Nothing, NamedTuple}}
+    dual_results::R
 end
 
-function MOIOptimizationCache(prob::OptimizationProblem, opt; kwargs...)
+function MOIOptimizationCache(prob::OptimizationProblem, opt; dual_values = nothing, kwargs...)
     f = prob.f
     reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob.p)
     if isnothing(f.sys)
@@ -37,7 +39,7 @@ function MOIOptimizationCache(prob::OptimizationProblem, opt; kwargs...)
         expr, cons_expr = process_system_exprs(prob, f)
         f = remake(f; expr, cons_expr)
     end
-    return MOIOptimizationCache(
+    cache = MOIOptimizationCache(
         f,
         reinit_cache,
         prob.lb,
@@ -47,8 +49,124 @@ function MOIOptimizationCache(prob::OptimizationProblem, opt; kwargs...)
         f.expr,
         f.cons_expr,
         opt,
-        NamedTuple(kwargs)
+        NamedTuple(kwargs),
+        Ref{Union{Nothing, NamedTuple}}(deepcopy(dual_values)),
+        nothing
     )
+    _validate_dual_values(dual_values, _num_cons(cache), length(prob.u0))
+    return cache
+end
+
+_num_cons(cache::MOIOptimizationCache) = cache.cons_expr === nothing ? 0 : length(cache.cons_expr)
+
+const MOIResultCache = Union{MOIOptimizationNLPCache, MOIOptimizationCache}
+
+get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}) where {T, N, U, C <: MOIResultCache} =
+    sol.cache.dual_results
+function get_dual(sol::SciMLBase.OptimizationSolution{T, N, U, C}, i::Integer) where {T, N, U, C <: MOIResultCache}
+    values = get_dual(sol).constraints
+    return values === nothing ? nothing : values[i]
+end
+
+# `reduced_costs` is accepted (and ignored) so a `get_dual` snapshot can be passed back.
+const _DUAL_VALUE_KEYS = (:constraints, :lower, :upper, :reduced_costs)
+
+function _validate_dual_values(values, ncons, nvars)
+    values === nothing && return
+    values isa NamedTuple || throw(ArgumentError("dual_values must be a NamedTuple or nothing"))
+    for key in keys(values)
+        key in _DUAL_VALUE_KEYS || throw(ArgumentError("unrecognized dual_values field `$key`"))
+    end
+    for (key, n) in ((:constraints, ncons), (:lower, nvars), (:upper, nvars))
+        value = get(values, key, nothing)
+        value === nothing || (value isa AbstractVector{<:Real} && length(value) == n) ||
+            throw(ArgumentError("dual_values.$key must be a real vector of length $n"))
+    end
+    return
+end
+
+function SciMLBase.reinit!(
+        cache::MOIResultCache; p = missing, u0 = missing,
+        dual_values = missing, interpret_symbolicmap = true
+    )
+    if u0 !== missing && !(eltype(u0) <: Pair) && length(u0) != length(cache.u0)
+        throw(
+            ArgumentError(
+                "u0 must keep the original number of variables; an OptimizationMOI " *
+                    "cache has a fixed problem size, so create a new cache with `init` instead"
+            )
+        )
+    end
+    dual_values === missing || _validate_dual_values(dual_values, _num_cons(cache), length(cache.u0))
+    invoke(
+        SciMLBase.reinit!, Tuple{SciMLBase.AbstractOptimizationCache}, cache;
+        p, u0, interpret_symbolicmap
+    )
+    dual_values === missing || (cache.dual_start[] = deepcopy(dual_values))
+    return cache
+end
+
+function _set_dual_starts!(opt, indices, values)
+    values === nothing && return
+    attr = MOI.ConstraintDualStart()
+    for (ci, value) in zip(indices, values)
+        ci === nothing && continue
+        MOI.supports(opt, attr, typeof(ci)) || throw(MOI.UnsupportedAttribute(attr))
+        MOI.set(opt, attr, ci, value)
+    end
+    return
+end
+
+function _set_bound_dual_starts!(opt, lower, upper, starts)
+    starts === nothing && return
+    _set_dual_starts!(opt, lower, get(starts, :lower, nothing))
+    _set_dual_starts!(opt, upper, get(starts, :upper, nothing))
+    return
+end
+
+# Result attributes do not have a `supports` query; unavailable results must not
+# turn an otherwise successful solve into an error.
+function _moi_result(opt, attr, indices...)
+    try
+        return MOI.get(opt, attr, indices...)
+    catch e
+        (e isa MOI.UnsupportedAttribute || e isa MOI.GetAttributeNotAllowed) || rethrow()
+        return nothing
+    end
+end
+
+_is_point(status) = status ∉ (
+    MOI.NO_SOLUTION, MOI.INFEASIBILITY_CERTIFICATE,
+    MOI.NEARLY_INFEASIBILITY_CERTIFICATE, MOI.REDUCTION_CERTIFICATE,
+    MOI.NEARLY_REDUCTION_CERTIFICATE,
+)
+
+# Whether the first result is a primal and a dual point. A solver that does not report
+# a status keeps the plain `ResultCount` behavior for the primal and yields no duals.
+function _result_points(opt)
+    MOI.get(opt, MOI.ResultCount()) >= 1 || return false, false
+    primal = _moi_result(opt, MOI.PrimalStatus())
+    dual = _moi_result(opt, MOI.DualStatus())
+    return primal === nothing || _is_point(primal), dual !== nothing && _is_point(dual)
+end
+
+# Duals of the given constraints, zero where a constraint is absent (`nothing`),
+# or `nothing` if any present constraint has no dual.
+function _constraint_duals(opt, indices, has_dual)
+    has_dual || return nothing
+    values = zeros(Float64, length(indices))
+    for (i, ci) in enumerate(indices)
+        ci === nothing && continue
+        value = _moi_result(opt, MOI.ConstraintDual(), ci)
+        value === nothing && return nothing
+        values[i] = value
+    end
+    return values
+end
+
+function _dual_snapshot(constraints, lower, upper)
+    reduced_costs = lower === nothing || upper === nothing ? nothing : lower + upper
+    return (; constraints, lower, upper, reduced_costs)
 end
 
 struct MalformedExprException <: Exception
@@ -61,6 +179,8 @@ end
 function _add_moi_variables!(opt_setup, cache::MOIOptimizationCache)
     num_variables = length(cache.u0)
     θ = MOI.add_variables(opt_setup, num_variables)
+    lower = fill!(Vector{Any}(undef, num_variables), nothing)
+    upper = fill!(Vector{Any}(undef, num_variables), nothing)
     if cache.lb !== nothing
         eachindex(cache.lb) == Base.OneTo(num_variables) ||
             throw(ArgumentError("Expected `cache.lb` to be of the same length as the number of variables."))
@@ -72,10 +192,10 @@ function _add_moi_variables!(opt_setup, cache::MOIOptimizationCache)
 
     for i in 1:num_variables
         if cache.lb !== nothing && cache.lb[i] > -Inf
-            MOI.add_constraint(opt_setup, θ[i], MOI.GreaterThan(Float64(cache.lb[i])))
+            lower[i] = MOI.add_constraint(opt_setup, θ[i], MOI.GreaterThan(Float64(cache.lb[i])))
         end
         if cache.ub !== nothing && cache.ub[i] < Inf
-            MOI.add_constraint(opt_setup, θ[i], MOI.LessThan(Float64(cache.ub[i])))
+            upper[i] = MOI.add_constraint(opt_setup, θ[i], MOI.LessThan(Float64(cache.ub[i])))
         end
         if cache.int !== nothing && cache.int[i]
             if cache.lb !== nothing && cache.lb[i] == 0 && cache.ub !== nothing &&
@@ -94,7 +214,33 @@ function _add_moi_variables!(opt_setup, cache::MOIOptimizationCache)
             MOI.set(opt_setup, MOI.VariablePrimalStart(), θ[i], Float64(cache.u0[i]))
         end
     end
-    return θ
+    return θ, lower, upper
+end
+
+function _constraint_parts(expr::Expr, p)
+    if expr.head === :comparison && length(expr.args) == 5 && expr.args[2] === :(<=) && expr.args[4] === :(<=)
+        lower, lhs, upper = expr.args[1], expr.args[3], expr.args[5]
+    elseif expr.head === :call && length(expr.args) == 3
+        op, lhs, rhs = expr.args
+        if op in (:(==), :(=))
+            lower = upper = rhs
+        elseif op === :(<=)
+            lower, upper = -Inf, rhs
+        elseif op === :(>=)
+            lower, upper = rhs, Inf
+        else
+            throw(MalformedExprException("$expr"))
+        end
+    else
+        throw(MalformedExprException("$expr"))
+    end
+    function bound(x)
+        value = fixpoint_simplify_and_expand!(_replace_parameter_indices!(repl_getindex!(deepcopy(x)), p))
+        value isa Real || throw(ArgumentError("constraint bound must evaluate to a real number"))
+        return Float64(value)
+    end
+    lhs = _replace_parameter_indices!(repl_getindex!(deepcopy(lhs)), p)
+    return fixpoint_simplify_and_expand!(lhs), bound(lower), bound(upper)
 end
 
 function _solve_moi(cache::MOIOptimizationCache)
@@ -109,22 +255,19 @@ function _solve_moi(cache::MOIOptimizationCache)
         cache.solver_args...
     )
 
-    Theta = _add_moi_variables!(opt_setup, cache)
+    Theta, lower, upper = _add_moi_variables!(opt_setup, cache)
     MOI.set(
         opt_setup,
         MOI.ObjectiveSense(),
         cache.sense === OptimizationBase.MaxSense ? MOI.MAX_SENSE : MOI.MIN_SENSE
     )
 
+    rows = Any[]
     if !isnothing(cache.cons_expr)
         for cons_expr in cache.cons_expr
-            expr = _replace_parameter_indices!(
-                repl_getindex!(deepcopy(cons_expr.args[2])), # f(x) == 0 or f(x) <= 0
-                cache.p
-            )
-            expr = fixpoint_simplify_and_expand!(expr)
+            expr, lb, ub = _constraint_parts(cons_expr, cache.p)
             func, c = try
-                get_moi_function(expr) # find: f(x) + c == 0 or f(x) + c <= 0
+                get_moi_function(expr)
             catch e
                 if e isa MalformedExprException
                     rethrow(e)
@@ -133,15 +276,23 @@ function _solve_moi(cache::MOIOptimizationCache)
                     rethrow(e)
                 end
             end
-            if is_eq(cons_expr)
-                MOI.add_constraint(opt_setup, func, MOI.EqualTo(Float64(-c)))
-            elseif is_leq(cons_expr)
-                MOI.add_constraint(opt_setup, func, MOI.LessThan(Float64(-c)))
+            func = MOI.Utilities.map_indices(i -> Theta[i.value], func)
+            set = if lb == ub
+                MOI.EqualTo(lb - c)
+            elseif lb == -Inf
+                MOI.LessThan(ub - c)
+            elseif ub == Inf
+                MOI.GreaterThan(lb - c)
             else
-                throw(MalformedExprException("$expr"))
+                MOI.Interval(lb - c, ub - c)
             end
+            push!(rows, MOI.add_constraint(opt_setup, func, set))
         end
     end
+
+    starts = cache.dual_start[]
+    _set_bound_dual_starts!(opt_setup, lower, upper, starts)
+    starts === nothing || _set_dual_starts!(opt_setup, rows, get(starts, :constraints, nothing))
 
     # objective
     expr = _replace_parameter_indices!(repl_getindex!(deepcopy(cache.expr)), cache.p)
@@ -155,21 +306,31 @@ function _solve_moi(cache::MOIOptimizationCache)
             rethrow(e)
         end
     end
+    func = MOI.Utilities.map_indices(i -> Theta[i.value], func)
+    func = MOI.Utilities.operate(+, Float64, func, c)
     MOI.set(opt_setup, MOI.ObjectiveFunction{typeof(func)}(), func)
 
     MOI.optimize!(opt_setup)
-    if MOI.get(opt_setup, MOI.ResultCount()) >= 1
+    has_primal, has_dual = _result_points(opt_setup)
+    if has_primal
         minimizer = MOI.get(opt_setup, MOI.VariablePrimal(), Theta)
         minimum = MOI.get(opt_setup, MOI.ObjectiveValue())
-        opt_ret = __moi_status_to_ReturnCode(MOI.get(opt_setup, MOI.TerminationStatus()))
     else
         minimizer = fill(NaN, length(Theta))
         minimum = NaN
-        opt_ret = SciMLBase.ReturnCode.Default
     end
+    opt_ret = __moi_status_to_ReturnCode(MOI.get(opt_setup, MOI.TerminationStatus()))
+    results = _dual_snapshot(
+        _constraint_duals(opt_setup, rows, has_dual),
+        _constraint_duals(opt_setup, lower, has_dual), _constraint_duals(opt_setup, upper, has_dual)
+    )
     stats = OptimizationBase.OptimizationStats()
     return SciMLBase.build_solution(
-        cache,
+        MOIOptimizationCache(
+            cache.f, cache.reinit_cache, cache.lb, cache.ub, cache.int,
+            cache.sense, cache.expr, cache.cons_expr, cache.opt, cache.solver_args,
+            cache.dual_start, results
+        ),
         cache.opt,
         minimizer,
         minimum;
