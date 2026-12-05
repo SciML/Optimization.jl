@@ -175,8 +175,8 @@ end
     # throw; the type-match gate routes it to the prep-free fallback instead.
     for (inplace, cons) in ((true, consp!), (false, consp))
         optf = inplace ?
-            OptimizationFunction(objp, ADTypes.AutoForwardDiff(); cons = cons) :
-            OptimizationFunction{false}(objp, ADTypes.AutoForwardDiff(); cons = cons)
+            OptimizationFunction(objp, ADTypes.AutoForwardDiff(); cons) :
+            OptimizationFunction{false}(objp, ADTypes.AutoForwardDiff(); cons)
         optprob = OptimizationBase.instantiate_function(
             optf, x0, ADTypes.AutoForwardDiff(), p0, 1; g = true, cons_j = true
         )
@@ -325,6 +325,73 @@ end
     end
 end
 
+@testset "FiniteDiff callback regressions" begin
+    for iip in (true, false)
+        @testset "in-place = $iip" begin
+            @testset "Standalone curvature" begin
+                objective(x, p) = 1.0f0 + x[1]^2 + 1024.0f0 * x[1]^4
+                x = Float32[0]
+                ad = AutoFiniteDiff()
+                inst = OptimizationBase.instantiate_function(OptimizationFunction{iip}(objective, ad), x, ad; h = true)
+                H = zeros(Float32, 1, 1)
+                iip ? inst.hess(H, x) : (H = inst.hess(x))
+                @test only(H) ≈ 2.0f0
+            end
+            @testset "Shifted bounded objective" begin
+                function objective(x, p)
+                    0 <= x[1] <= 1.0e-5 || throw(DomainError(x[1]))
+                    return p + sum(abs2, x)
+                end
+                x = zeros(2)
+                ad = AutoFiniteDiff()
+                inst = OptimizationBase.instantiate_function(OptimizationFunction{iip}(objective, ad), x, ad, 1.0; h = true)
+                H = zeros(2, 2)
+                iip ? inst.hess(H, x) : (H = inst.hess(x))
+                @test H ≈ 2I
+            end
+            @testset "Supplied derivatives (grad = $supply_grad, hess = $supply_hess)" for
+                (supply_grad, supply_hess) in ((true, true), (true, false), (false, true))
+                objective(x, p) = p * x[1]^3
+                calls_g, calls_h = Ref(0), Ref(0)
+                grad(x, p) = (calls_g[] += 1; [3p * x[1]^2])
+                hess(x, p) = (calls_h[] += 1; reshape([6p * x[1]], 1, 1))
+                grad!(G, x, p) = copyto!(G, grad(x, p))
+                hess!(H, x, p) = copyto!(H, hess(x, p))
+                ad = AutoFiniteDiff(; relstep = 0.0, absstep = 0.25)
+                supplied_grad = supply_grad ? (iip ? grad! : grad) : nothing
+                supplied_hess = supply_hess ? (iip ? hess! : hess) : nothing
+                f = OptimizationFunction{iip}(objective, ad; grad = supplied_grad, hess = supplied_hess)
+                x = [1.0]
+                inst = OptimizationBase.instantiate_function(f, x, ad, 1.0; fgh = true)
+                G, H = zeros(1), zeros(1, 1)
+                if iip
+                    y = inst.fgh(G, H, x, 2.0f0)
+                else
+                    y, G, H = inst.fgh(x, 2.0f0)
+                end
+                @test y == 2
+                @test only(G) == (supply_grad ? 6 : 7.625)
+                @test only(H) == (supply_hess ? 12 : 15)
+                @test (calls_g[], calls_h[]) == (Int(supply_grad), Int(supply_hess))
+            end
+        end
+    end
+    @testset "Native constraint JVP with a shared element type" begin
+        function constraint!(out::AbstractVector{T}, x::AbstractVector{T}, p) where {T}
+            out[1] = p[1] * x[1]
+            return nothing
+        end
+        x, p = Float32[0, 0], [2.0]
+        ad = AutoFiniteDiff()
+        objective(x, p) = sum(abs2, x)
+        f = OptimizationFunction(objective, ad; cons = constraint!)
+        inst = OptimizationBase.instantiate_function(f, x, ad, p, 1; cons_jvp = true)
+        Jv = zeros(Float32, 1)
+        inst.cons_jvp(Jv, x, Float32[3, 0])
+        @test Jv == Float32[6]
+    end
+end
+
 @testset "FiniteDiff Hessian at a domain boundary" begin
     function lower_objective(x, p)
         x[1] < 0 && throw(DomainError(x[1]))
@@ -334,8 +401,21 @@ end
         x[1] > 1 && throw(DomainError(x[1]))
         return sum(abs2, x)
     end
+    default_ad = ADTypes.AutoFiniteDiff()
+    @testset "Default standalone Hessian, in-place = $iip" for iip in (true, false)
+        x = zeros(2)
+        optf = OptimizationBase.instantiate_function(
+            OptimizationFunction{iip}(lower_objective, default_ad), x, default_ad, nothing, 0;
+            h = true
+        )
+        for p in (nothing, ())
+            H = zeros(2, 2)
+            iip ? optf.hess(H, x, p) : (H = optf.hess(x, p))
+            @test H ≈ [2.0 0.0; 0.0 2.0]
+        end
+    end
     for (objective, x, ad) in (
-            (lower_objective, zeros(2), ADTypes.AutoFiniteDiff()),
+            (lower_objective, zeros(2), ADTypes.AutoFiniteDiff(; relstep = 0.0, absstep = 0.25)),
             (upper_objective, [1.0, 2.0], ADTypes.AutoFiniteDiff(; dir = -1, relstep = 0.0, absstep = 0.25)),
         )
         @testset "$(objective), in-place = $iip, parameters = $p" for iip in (true, false), p in (nothing, ())

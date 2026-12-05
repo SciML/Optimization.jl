@@ -93,49 +93,12 @@ end
     end
 end
 
-_uses_directional_hessian(backend) = false
-function _uses_directional_hessian(backend::ADTypes.AutoFiniteDiff)
-    (; fdtype, relstep, absstep) = backend
-    return (fdtype === Val(:forward) || fdtype === Val{:forward}) &&
-        relstep === nothing && absstep === nothing
-end
-
-_objective_hess_adtype(backend, soadtype) = soadtype
-function _objective_hess_adtype(backend::ADTypes.AutoFiniteDiff, soadtype)
-    fdtype = backend.fdtype
-    return fdtype === Val(:complex) || fdtype === Val{:complex} ? backend : soadtype
-end
-
-function _directional_hess_adtypes(backend, x, y)
-    ε = eps(real(eltype(x)))
-    scale = y isa AbstractFloat && isfinite(y) ? abs(y) : one(ε)
-    gradient_step = cbrt(ε) / 2
-    # Balance second-difference roundoff against quadratic truncation error.
-    target = max(gradient_step, sqrt(sqrt(ε * scale)))
-    fraction, power = frexp(target)
-    step = ldexp(one(ε), power - (fraction == 0.5))
-    return (
-        _directional_hess_adtype(backend.dir, step, gradient_step),
-        _directional_hess_adtype(backend.dir, step / 2, gradient_step / 2),
-    )
-end
-
-function _directional_hess_adtype(dir, step, gradient_step)
-    outer = ADTypes.AutoFiniteDiff(; relstep = step, dir)
-    inner = ADTypes.AutoFiniteDiff(; relstep = gradient_step, absstep = step, dir)
-    return DifferentiationInterface.SecondOrder(outer, inner)
-end
-
-function _directional_hess!(f, H, backend, x, p, y)
-    coarse, fine = _directional_hess_adtypes(backend, x, y)
-    H_coarse = hessian(f, coarse, x, Constant(p))
-    hessian!(f, H, fine, x, Constant(p))
-    return @. H = 2 * H - H_coarse
-end
-
-function _directional_hess(f, backend, x, p, y)
-    coarse, fine = _directional_hess_adtypes(backend, x, y)
-    return 2 .* hessian(f, fine, x, Constant(p)) .- hessian(f, coarse, x, Constant(p))
+_fgh_hess_adtype(backend, soadtype) = soadtype
+function _fgh_hess_adtype(backend::ADTypes.AutoFiniteDiff, soadtype)
+    (; fdtype, relstep, absstep, dir) = backend
+    forward = fdtype === Val(:forward) || fdtype === Val{:forward}
+    # An explicitly configured forward stencil also controls the Hessian direction.
+    return forward && (relstep !== nothing || absstep !== nothing || dir != true) ? soadtype : backend
 end
 
 @inline function _iip_fgh_clos(_prep_hess, f, soadtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
@@ -313,6 +276,37 @@ end
     end
 end
 
+# `instantiate_function` builds each derivative in a branch selected by a request flag (`g`,
+# `h`, `cons_j`, ...). With the flags as runtime values, inferring it analyses every branch,
+# including the ones a call does not request, and a DifferentiationInterface preparation that
+# evaluates a derivative (e.g. `prepare_hvp` evaluates the gradient) makes inference compile
+# that derivative; with Enzyme, whose `autodiff` expands a `@generated` thunk, that took minutes
+# for an objective that solves an ODE, for derivatives that are never built. So each
+# `instantiate_function` method only collects the flags and calls the builder through this
+# function: the flags become a type parameter, which makes the unrequested branches dead code,
+# and the barrier keeps the caller's inference from reaching the builder before the flags are
+# known. The builder is then inferred once per combination of requested derivatives, with
+# exactly the code that combination runs. The caller's inference only learns that the result
+# is an `OptimizationFunction{iip}`, so code that evaluates its derivatives should do so
+# behind a function barrier, as `OptimizationCache` does by storing it.
+function _instantiate_requested(
+        build, f::OptimizationFunction{iip}, x, adtype, p, num_cons, flags::NamedTuple
+    ) where {iip}
+    requested = map(==(true), flags)
+    result = Base.inferencebarrier(build)(f, x, adtype, p, num_cons, Val(requested))
+    return result::OptimizationFunction{iip}
+end
+
+# Output-buffer eltype for the `p`-accepting constraint wrapper: the type `f.cons` produces,
+# including the *nested* dual when both `x` (DI's seeds) and `p` (the sensitivity layer) carry
+# duals with different tags (`promote_type` nests them). Deliberately uses plain `eltype(p)`
+# rather than `SciMLBase.anyeltypedual`: this runs *inside* the DI-differentiated wrapper, and
+# Enzyme's forward mode corrupts the derivative shadow (DataType-valued entries) when the
+# allocation type flows through `anyeltypedual` — in either its value or its type-level form,
+# and even with an `EnzymeRules.inactive` mark on this helper. A structured `p` (non-`Number`
+# eltype) therefore falls back to `eltype(x)`; duals nested inside such a `p` are the one
+# unsupported case. (`_prep_valid` above runs in the outer closure, outside anything a backend
+# differentiates, so its type comparison is safe there.)
 @inline function _cons_out_eltype(x, p)
     Tu = eltype(x)
     p isa Union{SciMLBase.NullParameters, Nothing} && return Tu
@@ -351,9 +345,20 @@ function instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return _instantiate_requested(
+        _instantiate_function, f, x, backend, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{true}, x, backend::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = generate_adtype(backend)
     generate_fgh = fgh == true && f.fgh === nothing
-    finite_diff_fgh = generate_fgh && backend isa ADTypes.AutoFiniteDiff
+    compose_fgh = generate_fgh &&
+        (backend isa ADTypes.AutoFiniteDiff || f.grad !== nothing || f.hess !== nothing)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
     # vs the prep-free fallback (see the note above the imports).
@@ -398,34 +403,40 @@ function instantiate_function(
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
 
-    directional_hessian = _uses_directional_hessian(backend)
-    hess_adtype = _objective_hess_adtype(backend, soadtype)
-    _prep_hess = if !directional_hessian && ((h == true && f.hess === nothing) || generate_fgh)
-        prepare_hessian(f.f, hess_adtype, x, Constant(p))
+    _prep_hess = if (h == true && f.hess === nothing) || (generate_fgh && !compose_fgh)
+        prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
-    ad_hess = if directional_hessian
-        (H, θ, p, y = f.f(θ, p)) -> _directional_hess!(f.f, H, backend, θ, p, y)
-    else
-        _iip_hess_clos(_prep_hess, f, hess_adtype, p, Tx0, Tp0)
-    end
-
     hess = if h == true && f.hess === nothing
-        (H, θ, p = p) -> ad_hess(H, θ, p)
+        _iip_hess_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif h == true
         (H, θ, p = p) -> f.hess(H, θ, p)
     else
         nothing
     end
 
-    fgh! = if finite_diff_fgh
-        _prep_grad_fgh = _prep_grad === nothing ?
-            prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
-        value_grad = _iip_fg_clos(_prep_grad_fgh, f, adtype, p, Tx0, Tp0)
+    fgh! = if compose_fgh
+        value_grad = if f.grad === nothing
+            prep = _prep_grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
+            _iip_fg_clos(prep, f, adtype, p, Tx0, Tp0)
+        else
+            function (G, θ, p)
+                f.grad(G, θ, p)
+                return f.f(θ, p)
+            end
+        end
+        fgh_hess = if f.hess === nothing
+            hess_adtype = _fgh_hess_adtype(backend, soadtype)
+            prep = _prep_hess !== nothing && hess_adtype === soadtype ?
+                _prep_hess : prepare_hessian(f.f, hess_adtype, x, Constant(p))
+            _iip_hess_clos(prep, f, hess_adtype, p, Tx0, Tp0)
+        else
+            (H, θ, p = p) -> f.hess(H, θ, p)
+        end
         function (G, H, θ, p = p)
             y = value_grad(G, θ, p)
-            directional_hessian ? ad_hess(H, θ, p, y) : ad_hess(H, θ, p)
+            fgh_hess(H, θ, p)
             return y
         end
     elseif generate_fgh
@@ -564,7 +575,16 @@ function instantiate_function(
     elseif _ad_jac_jvp
         _cons_jvp_through_jacobian(_ad_cons_jac!, zeros(eltype(x), num_cons, length(x)))
     else
-        cons_pushforward = adtype isa ADTypes.AutoFiniteDiff ? Base.Fix2(_cons_oop_p, p) : cons_oop
+        cons_pushforward = if adtype isa ADTypes.AutoFiniteDiff
+            function (θ)
+                res = zeros(_cons_out_eltype(θ, p), num_cons)
+                applicable(f.cons, res, θ, p) || return cons_oop(θ)
+                f.cons(res, θ, p)
+                return res
+            end
+        else
+            cons_oop
+        end
         _prep_pushforward = prepare_pushforward(
             cons_pushforward, adtype, x, (ones(eltype(x), length(x)),)
         )
@@ -671,20 +691,20 @@ function instantiate_function(
 
     return OptimizationFunction{true}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         cons_vjp = cons_vjp!, cons_jvp = cons_jvp!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        lag_hess_prototype,
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
@@ -706,9 +726,20 @@ function instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return _instantiate_requested(
+        _instantiate_function, f, x, backend, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{false}, x, backend::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = generate_adtype(backend)
     generate_fgh = fgh == true && f.fgh === nothing
-    finite_diff_fgh = generate_fgh && backend isa ADTypes.AutoFiniteDiff
+    compose_fgh = generate_fgh &&
+        (backend isa ADTypes.AutoFiniteDiff || f.grad !== nothing || f.hess !== nothing)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
     # vs the prep-free fallback (see the note above the imports).
@@ -743,35 +774,37 @@ function instantiate_function(
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
 
-    directional_hessian = _uses_directional_hessian(backend)
-    hess_adtype = _objective_hess_adtype(backend, soadtype)
-    _prep_hess = if !directional_hessian && ((h == true && f.hess === nothing) || generate_fgh)
-        prepare_hessian(f.f, hess_adtype, x, Constant(p))
+    _prep_hess = if (h == true && f.hess === nothing) || (generate_fgh && !compose_fgh)
+        prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
-    ad_hess = if directional_hessian
-        (θ, p, y = f.f(θ, p)) -> _directional_hess(f.f, backend, θ, p, y)
-    else
-        _oop_hess_clos(_prep_hess, f, hess_adtype, p, Tx0, Tp0)
-    end
-
     hess = if h == true && f.hess === nothing
-        (θ, p = p) -> ad_hess(θ, p)
+        _oop_hess_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
     elseif h == true
         (θ, p = p) -> f.hess(θ, p)
     else
         nothing
     end
 
-    fgh! = if finite_diff_fgh
-        _prep_grad_fgh = _prep_grad === nothing ?
-            prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
-        value_grad = _oop_fg_clos(_prep_grad_fgh, f, adtype, p, Tx0, Tp0)
+    fgh! = if compose_fgh
+        value_grad = if f.grad === nothing
+            prep = _prep_grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
+            _oop_fg_clos(prep, f, adtype, p, Tx0, Tp0)
+        else
+            (θ, p) -> (f.f(θ, p), f.grad(θ, p))
+        end
+        fgh_hess = if f.hess === nothing
+            hess_adtype = _fgh_hess_adtype(backend, soadtype)
+            prep = _prep_hess !== nothing && hess_adtype === soadtype ?
+                _prep_hess : prepare_hessian(f.f, hess_adtype, x, Constant(p))
+            _oop_hess_clos(prep, f, hess_adtype, p, Tx0, Tp0)
+        else
+            (θ, p = p) -> f.hess(θ, p)
+        end
         function (θ, p = p)
             y, G = value_grad(θ, p)
-            H = directional_hessian ? ad_hess(θ, p, y) : ad_hess(θ, p)
-            return y, G, H
+            return y, G, fgh_hess(θ, p)
         end
     elseif generate_fgh
         _oop_fgh_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
@@ -933,20 +966,20 @@ function instantiate_function(
 
     return OptimizationFunction{false}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         cons_vjp = cons_vjp!, cons_jvp = cons_jvp!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        lag_hess_prototype,
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
