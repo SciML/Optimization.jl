@@ -40,6 +40,12 @@ solver options, and progress state. Concrete solver caches may add fields, so
 solver implementations should expose their supported state through methods
 rather than requiring callers to access fields directly.
 
+`cache.prob` retains the input problem, including the uninstantiated objective
+and constraints. If initialization overrides a problem callback, the retained
+problem carries the active callback instead. `reinit!` leaves the retained
+problem as initialized. Use `cache.u0` and `cache.p` for the current state.
+Solver adapters using the positional constructor without a problem store `nothing`.
+
 # Examples
 
 ```julia
@@ -66,6 +72,25 @@ struct OptimizationCache{
     analysis_results::AnalysisResults
     solver_args::NamedTuple
     verbose::V
+    # A typed problem parameter would re-specialize caches on the original functions and p.
+    prob::Union{Nothing, SciMLBase.OptimizationProblem}
+end
+
+# Released solver adapters call this constructor without the input problem.
+function OptimizationCache(
+        opt, f::SciMLBase.AbstractOptimizationFunction, reinit_cache, lb, ub,
+        lcons, ucons, sense, progress, callback, manifold,
+        analysis_results::AnalysisResults, solver_args::NamedTuple, verbose
+    )
+    return OptimizationCache(
+        opt, f, reinit_cache, lb, ub, lcons, ucons, sense, progress, callback,
+        manifold, analysis_results, solver_args, verbose, nothing
+    )
+end
+
+function _retained_problem(prob::SciMLBase.OptimizationProblem, callback)
+    get(prob.kwargs, :callback, callback) === callback && return prob
+    return SciMLBase.remake(prob; callback)
 end
 
 function OptimizationCache(
@@ -155,7 +180,7 @@ function OptimizationCache(
         progress, despecialize_callback(prob.f, callback), manifold,
         AnalysisResults(obj_res, cons_res),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose
+        processed_verbose, _retained_problem(prob, callback)
     )
 end
 
