@@ -15,7 +15,8 @@ end
 function newtons_cooling(du, u, p, t)
     temp = u[1]
     k, temp_m = p
-    return du[1] = dT = -k * (temp - temp_m)
+    du[1] = dT = -k * (temp - temp_m)
+    return dT
 end
 
 function true_sol(du, u, p, t)
@@ -66,7 +67,7 @@ optprob = OptimizationProblem(optfun, pp, train_loader)
 
 res1 = solve(
     optprob,
-    OptimizationSophia.Sophia(), callback = callback,
+    OptimizationSophia.Sophia(); callback,
     maxiters = 2000
 )
 @test 10res1.objective < l1
@@ -111,4 +112,17 @@ end
     )
     @test counter2[] == 10
     @test sol2.retcode == SciMLBase.ReturnCode.Success
+end
+
+@testset "User-supplied derivatives without AD" begin
+    # With no AD backend and no `fg`, the solver evaluates the objective itself and must
+    # pass the parameters to it.
+    loss(u, p) = sum(abs2, u .- p)
+    grad!(G, u, p) = (G .= 2 .* (u .- p))
+    hv!(H, u, v, p) = (H .= 2 .* v)
+    x0, p = zeros(2), [1.0, 2.0]
+    optf = OptimizationFunction(loss; grad = grad!, hv = hv!)
+    sol = solve(OptimizationProblem(optf, x0, p), OptimizationSophia.Sophia(η = 0.1), maxiters = 100)
+    @test sol.retcode == SciMLBase.ReturnCode.Success
+    @test sol.objective < loss(x0, p)
 end

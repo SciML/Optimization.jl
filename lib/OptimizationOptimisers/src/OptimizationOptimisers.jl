@@ -125,7 +125,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
             gevals += 1
         else
             cache.f.grad(G, θ)
-            x = cache.f(θ)
+            x = cache.f(θ, d)
             iterations += 1
             fevals += 2
             gevals += 1
@@ -198,7 +198,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
         iterations,
         time = t1 - t0, fevals, gevals
     )
-    return SciMLBase.build_solution(cache, cache.opt, θ, first(x)[1], stats = stats)
+    return SciMLBase.build_solution(cache, cache.opt, θ, first(x)[1]; stats)
 end
 
 end
