@@ -7,6 +7,7 @@ using ManifoldsBase, ManifoldDiff
 import SciMLBase
 using SciMLBase: ReturnCode
 using Dates: Millisecond
+using LinearAlgebra: mul!
 
 """
     abstract type AbstractManoptOptimizer end
@@ -30,6 +31,9 @@ function __map_optimizer_args!(
         abstol::Union{Number, Nothing} = nothing,
         reltol::Union{Number, Nothing} = nothing,
         stopping_criterion::Union{Manopt.StoppingCriterion, Nothing} = nothing,
+        # read by `__solve`; not Manopt keywords
+        riemannian_grad = nothing,
+        riemannian_hess = nothing,
         kwargs...
     )
     criteria = Manopt.StoppingCriterion[]
@@ -409,33 +413,73 @@ function build_loss(f::OptimizationBase.OptimizationFunction, prob, cb)
     end
 end
 
-function build_gradF(f::OptimizationBase.OptimizationFunction{true})
+# Manopt minimizes; with `MaxSense` the loss is the negated objective, so its Euclidean
+# derivatives are negated too.
+function apply_sense!(X, sense)
+    sense === OptimizationBase.MaxSense && (X .= .-X)
+    return X
+end
+
+# A user's `riemannian_grad` and `riemannian_hess` are derivatives of the objective, in
+# Manopt's allocating or in-place form; with `MaxSense` Manopt gets those of the loss.
+function sense_gradient(g, sense)
+    sense === OptimizationBase.MaxSense || return g
+    ng(M, p) = -g(M, p)
+    ng(M, X, p) = (g(M, X, p); X .= .-X)
+    return ng
+end
+function sense_hessian(h, sense)
+    sense === OptimizationBase.MaxSense || return h
+    nh(M, p, X) = -h(M, p, X)
+    nh(M, Y, p, X) = (h(M, Y, p, X); Y .= .-Y)
+    return nh
+end
+
+function build_gradF(f::OptimizationBase.OptimizationFunction{true}, sense)
     function g(M::AbstractManifold, G, θ)
         f.grad(G, θ)
+        apply_sense!(G, sense)
         return G .= riemannian_gradient(M, θ, G)
     end
     function g(M::AbstractManifold, θ)
         G = zero(θ)
         f.grad(G, θ)
+        apply_sense!(G, sense)
         return riemannian_gradient(M, θ, G)
     end
     return g
 end
 
-function build_hessF(f::OptimizationBase.OptimizationFunction{true})
-    function h(M::AbstractManifold, H1, θ, X)
-        H = zeros(eltype(θ), length(θ))
-        f.hv(H, θ, X)
-        G = zeros(eltype(θ), length(θ))
+# Riemannian Hessian from `f.hv`, else from the dense `f.hess`; `nothing` lets Manopt use
+# its own approximation. Buffers use `zero(θ)` so matrix-valued points keep their shape.
+function build_hessF(f::OptimizationBase.OptimizationFunction{true}, u0, sense)
+    euclidean_hvp! = if f.hv !== nothing
+        (H, θ, X) -> f.hv(H, θ, X)
+    elseif f.hess !== nothing
+        # tCG takes many products at one point, so only reassemble when θ moves
+        T = float(eltype(u0))
+        Hmat = zeros(T, length(u0), length(u0))
+        θH = fill!(similar(u0, T), NaN)
+        function (H, θ, X)
+            if θ != θH
+                f.hess(Hmat, θ)
+                copyto!(θH, θ)
+            end
+            return mul!(vec(H), Hmat, vec(X))
+        end
+    else
+        return nothing
+    end
+    function h(M::AbstractManifold, Y, θ, X)
+        H = zero(θ)
+        euclidean_hvp!(H, θ, X)
+        G = zero(θ)
         f.grad(G, θ)
-        return riemannian_Hessian!(M, H1, θ, G, H, X)
+        # linear in the Euclidean gradient and Hessian, so both change sign with `MaxSense`
+        return riemannian_Hessian!(M, Y, θ, apply_sense!(G, sense), apply_sense!(H, sense), X)
     end
     function h(M::AbstractManifold, θ, X)
-        H = zeros(eltype(θ), length(θ))
-        f.hv(H, θ, X)
-        G = zeros(eltype(θ), length(θ))
-        f.grad(G, θ)
-        return riemannian_Hessian(M, θ, G, H, X)
+        return h(M, zero_vector(M, θ), θ, X)
     end
     return h
 end
@@ -445,9 +489,9 @@ function SciMLBase.__solve(cache::OptimizationBase.OptimizationCache{O}) where {
 
     manifold = cache.manifold
     gradF = haskey(cache.solver_args, :riemannian_grad) ?
-        cache.solver_args[:riemannian_grad] : nothing
+        sense_gradient(cache.solver_args[:riemannian_grad], cache.sense) : nothing
     hessF = haskey(cache.solver_args, :riemannian_hess) ?
-        cache.solver_args[:riemannian_hess] : nothing
+        sense_hessian(cache.solver_args[:riemannian_hess], cache.sense) : nothing
 
     if manifold === nothing
         throw(ArgumentError("Manifold not specified in the problem for e.g. `OptimizationProblem(f, x, p; manifold = SymmetricPositiveDefinite(5))`."))
@@ -478,11 +522,12 @@ function SciMLBase.__solve(cache::OptimizationBase.OptimizationCache{O}) where {
     _loss = build_loss(cache.f, cache, _cb)
 
     if gradF === nothing
-        gradF = build_gradF(cache.f)
+        gradF = build_gradF(cache.f, cache.sense)
     end
 
-    if hessF === nothing
-        hessF = build_hessF(cache.f)
+    # only the second-order solvers use it, and a dense `hess` allocates n × n
+    if hessF === nothing && SciMLBase.requireshessian(cache.opt)
+        hessF = build_hessF(cache.f, cache.u0, cache.sense)
     end
 
     stopping_kwarg = if haskey(solver_kwarg, :stopping_criterion)
