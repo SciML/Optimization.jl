@@ -173,7 +173,7 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures with proper type stability
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing && f.hess === nothing)
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
@@ -195,7 +195,38 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if fgh == true && f.fgh === nothing && (f.grad !== nothing || f.hess !== nothing)
+        _prep_grad_fgh = if f.grad === nothing
+            _prep_grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
+        else
+            nothing
+        end
+        let f = f, p = p, adtype = adtype, soadtype = soadtype,
+                _prep_grad_fgh = _prep_grad_fgh, _prep_hess = _prep_hess, Tx0 = Tx0, Tp0 = Tp0
+            function (G, H, θ, p = p)
+                valid = _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
+                if f.grad === nothing
+                    if valid
+                        gradient!(f.f, G, _prep_grad_fgh, adtype, θ, Constant(p))
+                    else
+                        gradient!(f.f, G, adtype, θ, Constant(p))
+                    end
+                else
+                    f.grad(G, θ, p)
+                end
+                if f.hess === nothing
+                    if valid
+                        hessian!(f.f, H, _prep_hess, soadtype, θ, Constant(p))
+                    else
+                        hessian!(f.f, H, soadtype, θ, Constant(p))
+                    end
+                else
+                    f.hess(H, θ, p)
+                end
+                return f.f(θ, p)
+            end
+        end
+    elseif fgh == true && f.fgh === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, soadtype = soadtype
                 function (G, H, θ, p = p)
@@ -641,7 +672,7 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing && f.hess === nothing)
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
@@ -663,7 +694,30 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if fgh == true && f.fgh === nothing && (f.grad !== nothing || f.hess !== nothing)
+        _prep_grad_fgh = f.grad === nothing ? prepare_gradient(f.f, adtype, x, Constant(p)) : nothing
+        let f = f, p = p, adtype = adtype, soadtype = soadtype,
+                _prep_grad_fgh = _prep_grad_fgh, _prep_hess = _prep_hess, Tx0 = Tx0, Tp0 = Tp0
+            function (θ, p = p)
+                valid = _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
+                G = if f.grad !== nothing
+                    f.grad(θ, p)
+                elseif valid
+                    gradient(f.f, _prep_grad_fgh, adtype, θ, Constant(p))
+                else
+                    gradient(f.f, adtype, θ, Constant(p))
+                end
+                H = if f.hess !== nothing
+                    f.hess(θ, p)
+                elseif valid
+                    hessian(f.f, _prep_hess, soadtype, θ, Constant(p))
+                else
+                    hessian(f.f, soadtype, θ, Constant(p))
+                end
+                return f.f(θ, p), G, H
+            end
+        end
+    elseif fgh == true && f.fgh === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, adtype = adtype
                 function (θ, p = p)
