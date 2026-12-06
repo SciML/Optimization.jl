@@ -6,6 +6,7 @@ using SciMLSensitivity
 using Test
 using Zygote
 using OrdinaryDiffEqTsit5
+import ForwardDiff
 import SciMLBase
 
 function dudt_(u, p, t)
