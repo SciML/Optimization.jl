@@ -182,3 +182,33 @@ end
     optprob.cons_j(J, xt, p1)                       # explicit different p
     @test J ≈ vec(consjac(xt, p1)) rtol = 1.0e-6
 end
+
+@testset "FiniteDiff mixed-precision constraint products" begin
+    cons!(out, x, p) = (out[1] = p[1] + x[1]; nothing)
+    ad = AutoFiniteDiff()
+    for (x, p) in ((Float32[1, 2], [1.0e5]), ([1.0, 2.0], BigFloat[1.0e16]))
+        f = OptimizationFunction((x, p) -> sum(x), ad; cons = cons!)
+        fi = OptimizationBase.instantiate_function(
+            f, x, ad, p, 1; cons_j = true, cons_jvp = true, cons_vjp = true
+        )
+        J = zeros(eltype(x), 1, 2)
+        jvp = zeros(eltype(x), 1)
+        vjp = zeros(eltype(x), 2)
+        fi.cons_j(J, x)
+        fi.cons_jvp(jvp, x, eltype(x)[2, 3])
+        fi.cons_vjp(vjp, x, eltype(x)[2])
+        @test J ≈ [1 0] rtol = 1.0e-3
+        @test jvp ≈ [2] rtol = 1.0e-3
+        @test vjp ≈ [2, 0] rtol = 1.0e-3
+    end
+
+    same_type!(out::AbstractVector{T}, x::AbstractVector{T}, p) where {T} =
+        (out[1] = p[1] * x[1]; nothing)
+    x = Float32[0, 0]
+    p = [2.0]
+    f = OptimizationFunction((x, p) -> sum(x), ad; cons = same_type!)
+    fi = OptimizationBase.instantiate_function(f, x, ad, p, 1; cons_jvp = true)
+    jvp = zeros(Float32, 1)
+    fi.cons_jvp(jvp, x, Float32[3, 0])
+    @test jvp ≈ Float32[6] rtol = 1.0e-3
+end
