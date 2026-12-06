@@ -13,7 +13,7 @@
 #      the prep-free fallback instead of erroring on the prep built at the construction types.
 
 using OptimizationBase, Test, ForwardDiff, FiniteDiff, ReverseDiff
-using ADTypes, Enzyme, StaticArrays
+using ADTypes, Enzyme, StaticArrays, LinearAlgebra
 import SciMLBase
 using OptimizationBase: _prep_valid
 
@@ -415,5 +415,38 @@ end
         fi.lag_h(packed, x, 0.0, [1.0], p)
         @test H == [2p[1] 0; 0 2]
         @test packed == [2p[1], 0, 2]
+    end
+end
+
+@testset "Generated fgh is an accurate matrix wherever it is available" begin
+    shifted(x, p) = 512.0f0 + x[1]^2 + x[2]^2
+    squares(x, p) = sum(t -> t * t, x)
+    single(x, p) = sum(abs2, x)
+    problems = (
+        (shifted, Float32[0.5, 0.25]),
+        (squares, [1.0, 2.0]),
+        (single, Float32[0.5]),
+    )
+    backends = (
+        ADTypes.AutoForwardDiff(), ADTypes.AutoReverseDiff(), ADTypes.AutoFiniteDiff(),
+        ADTypes.AutoFiniteDiff(fdtype = Val(:complex)),
+    )
+    for ad in backends, (objective, x) in problems, inplace in (true, false)
+        @testset "$ad, $objective, in-place = $inplace" begin
+            fi = OptimizationBase.instantiate_function(
+                OptimizationFunction{inplace}(objective, ad), x, ad, nothing, 0; fgh = true
+            )
+            @test (fi.fgh !== nothing) == (ad isa ADTypes.AutoForwardDiff)
+            if fi.fgh !== nothing
+                n = length(x)
+                G, H = zeros(eltype(x), n), zeros(eltype(x), n, n)
+                y = inplace ? fi.fgh(G, H, x) : ((y, G, H) = fi.fgh(x); y)
+                @test y ≈ objective(x, nothing)
+                @test G ≈ 2x
+                @test H isa AbstractMatrix && size(H) == (n, n)
+                @test H ≈ 2I && isposdef(Symmetric(H))
+                @test H \ G isa AbstractVector && H \ G ≈ x
+            end
+        end
     end
 end

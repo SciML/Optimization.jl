@@ -22,6 +22,15 @@ using OptimizationBase.FastClosures
 # type check constant-folds on the matching path (no thunk allocation).
 @inline _prep_valid(::Type{T}, v) where {T} = typeof(v) === T
 
+# DI's fused value/gradient/Hessian is only generated where it returns an accurate dense matrix:
+# FiniteDiff nests stencils (indefinite Hessians in Float32, no complex-step support) and the
+# generic DI Hessian returns a vector for one-element input.
+_generates_fgh(::ADTypes.AutoForwardDiff) = true
+_generates_fgh(
+    ::DifferentiationInterface.SecondOrder{<:ADTypes.AutoForwardDiff, <:ADTypes.AutoForwardDiff}
+) = true
+_generates_fgh(_) = false
+
 @inline function _iip_grad_clos(_prep_grad, f, adtype, p, ::Type{Tx0}, ::Type{Tp0}) where {Tx0, Tp0}
     return let _prep_grad = _prep_grad, f = f, adtype = adtype, p = p
         function (res, θ, p = p)
@@ -383,7 +392,8 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures with proper type stability
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    gen_fgh = fgh == true && f.fgh === nothing && _generates_fgh(soadtype)
+    _prep_hess = if (h == true && f.hess === nothing) || gen_fgh
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
@@ -397,9 +407,9 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if gen_fgh
         _iip_fgh_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
-    elseif fgh == true
+    elseif fgh == true && f.fgh !== nothing
         (G, H, θ, p = p) -> f.fgh(G, H, θ, p)
     else
         nothing
@@ -725,7 +735,8 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    gen_fgh = fgh == true && f.fgh === nothing && _generates_fgh(soadtype)
+    _prep_hess = if (h == true && f.hess === nothing) || gen_fgh
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
@@ -739,9 +750,9 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if gen_fgh
         _oop_fgh_clos(_prep_hess, f, soadtype, p, Tx0, Tp0)
-    elseif fgh == true
+    elseif fgh == true && f.fgh !== nothing
         (θ, p = p) -> f.fgh(θ, p)
     else
         nothing
