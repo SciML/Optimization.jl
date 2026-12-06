@@ -1,0 +1,39 @@
+name = "OptimizationPETSc"
+uuid = "dc6006c8-d174-4bba-a79e-f44c33fb1ac1"
+authors = ["Harsh Singh <hs1663531@gmail.com>"]
+version = "0.1.0"
+
+[deps]
+Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
+MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
+OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
+PETSc = "ace2c81b-2b5f-4b1e-a30d-d662738edfe0"
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
+
+[extras]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
+SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
+SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+OptimizationBase = {path = "../OptimizationBase"}
+
+[compat]
+ForwardDiff = "1.0.1"
+Libdl = "1"
+MPI = "0.20"
+OptimizationBase = "5.5.0"
+PETSc = "0.5.6"
+Pkg = "1"
+SafeTestsets = "0.1"
+SciMLBase = "3"
+SciMLTesting = "2.8"
+SparseArrays = "1"
+Test = "1"
+julia = "1.12"
+
+[targets]
+test = ["ForwardDiff", "Pkg", "SafeTestsets", "SciMLTesting", "Test"]

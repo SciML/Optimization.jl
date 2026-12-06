@@ -23,8 +23,18 @@ jobs:
       # ModelingToolkit 11). Stdlibs and in-repo sublibraries are auto-populated by
       # the centralized workflow.
       skip: "SymbolicAnalysis"
-      exclude: "OptimizationQuadDIRECT"
+      exclude: "OptimizationQuadDIRECT OptimizationPETSc"
       group-env-name: "OPTIMIZATION_TEST_GROUP"
       group-env-value: "Core"
       # OptimizationQuadDIRECT has an unregistered URL source and is tested below
       # with a manifest repair step after downgrade-compat.
+
+  # OptimizationPETSc requires Julia >= 1.12 (PETSc.jl 0.5), so it gets its own job.
+  downgrade-optimizationpetsc:
+    uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
+    secrets: "inherit"
+    with:
+      julia-version: "1.12"
+      projects: "lib/OptimizationPETSc"
+      group-env-name: "OPTIMIZATION_TEST_GROUP"
+      group-env-value: "Core"
