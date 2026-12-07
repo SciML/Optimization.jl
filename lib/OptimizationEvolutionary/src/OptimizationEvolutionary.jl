@@ -1,7 +1,10 @@
 module OptimizationEvolutionary
 
 using Reexport
-@reexport using Evolutionary, OptimizationBase
+@reexport using Evolutionary
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
 using SciMLBase
 
 SciMLBase.allowscallback(opt::Evolutionary.AbstractOptimizer) = true
@@ -56,7 +59,7 @@ function __map_optimizer_args(
     mapped_args = (; kwargs...)
 
     if !isnothing(callback)
-        mapped_args = (; mapped_args..., callback = callback)
+        mapped_args = (; mapped_args..., callback)
     end
 
     if !isnothing(maxiters)
@@ -89,7 +92,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
         opt_state = OptimizationBase.OptimizationState(;
             iter = decompose_trace(trace).iteration,
             u = curr_u,
-            p = cache.p,
+            cache.p,
             objective = x[1],
             original = trace
         )
@@ -117,8 +120,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
 
     opt_args = __map_optimizer_args(
         cache, cache.opt; callback = _cb, cache.solver_args...,
-        maxiters = maxiters,
-        maxtime = maxtime
+        maxiters,
+        maxtime
     )
 
     t0 = time()
@@ -157,9 +160,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
         # Passing the initial point causes the population to be copies of that point,
         # which prevents proper exploration of the search space.
         if isa(f, MultiObjectiveOptimizationFunction)
-            opt_res = Evolutionary.optimize(
-                _loss, _loss(cache.u0), cons, cache.opt, opt_args
-            )
+            opt_res = Evolutionary.optimize(_loss, cons, cache.opt, opt_args)
         else
             opt_res = Evolutionary.optimize(_loss, cons, cache.opt, opt_args)
         end
@@ -168,7 +169,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     opt_ret = Evolutionary.converged(opt_res) ? SciMLBase.ReturnCode.Success :
         SciMLBase.ReturnCode.Failure
     stats = OptimizationBase.OptimizationStats(;
-        iterations = opt_res.iterations,
+        opt_res.iterations,
         time = t1 - t0, fevals = opt_res.f_calls
     )
     return if !isa(f, MultiObjectiveOptimizationFunction)
@@ -177,7 +178,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
             Evolutionary.minimizer(opt_res),
             Evolutionary.minimum(opt_res); original = opt_res,
             retcode = opt_ret,
-            stats = stats
+            stats
         )
     else
         ans = Evolutionary.minimizer(opt_res)
@@ -186,7 +187,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
             ans,
             _loss(ans[1]); original = opt_res,
             retcode = opt_ret,
-            stats = stats
+            stats
         )
     end
 end

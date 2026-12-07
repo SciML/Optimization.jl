@@ -19,7 +19,7 @@ is not defined via Enzyme.
 AutoEnzyme
 
 """
-    AutoFiniteDiff{T1,T2,T3} <: AbstractADType
+    AutoFiniteDiff{T1, T2, T3} <: AbstractADType
 
 An AbstractADType choice for use in OptimizationFunction for automatically
 generating the unspecified derivative functions. Usage:
@@ -181,6 +181,38 @@ Hessian is not defined via Zygote.
 """
 AutoZygote
 
+"""
+    AutoReactant <: AbstractADType
+
+An AbstractADType choice for use in OptimizationFunction for automatically
+generating the unspecified derivative functions. Usage:
+```julia
+OptimizationFunction(f, AutoReactant(); kwargs...)
+```
+
+This uses the OptimizationReactant.jl sublibrary, which compiles the
+objective with [Reactant.jl](https://github.com/EnzymeAD/Reactant.jl) to
+StableHLO and differentiates it with Enzyme inside the compiled program.
+Because differentiation happens on the traced program rather than on Julia
+code, compiled objectives run on any XLA backend (CPU, GPU, TPU) selected
+through `Reactant.XLA.set_default_backend`, and they do not require Julia-side
+activity analysis of the objective.
+
+  - Compatible with GPUs (via the Reactant XLA client)
+  - Hessians, Hessian-vector products and constraint derivatives are not
+    generated; pass them explicitly to `OptimizationFunction` or choose a
+    different `adtype`
+  - Not compatible with `AutoSparse` or `SecondOrder`
+
+`AutoReactant(; mode)` accepts an `AutoEnzyme` selecting the Enzyme
+differentiation mode used inside the compiled program (default `Reverse`).
+
+Note that only the unspecified derivative functions are defined. For example,
+if a `grad` function is supplied to the `OptimizationFunction`, then the
+gradient is not defined via Reactant.
+"""
+AutoReactant
+
 function generate_adtype(adtype)
     if adtype isa AutoSymbolics || adtype isa AutoSparse{<:AutoSymbolics}
         soadtype = adtype
@@ -208,15 +240,15 @@ function spadtype_to_spsoadtype(adtype)
                 adtype.dense_ad isa AutoZygote
         )
         soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(adtype.dense_ad, adtype.dense_ad),
-            sparsity_detector = adtype.sparsity_detector,
-            coloring_algorithm = adtype.coloring_algorithm
+            DifferentiationInterface.SecondOrder(adtype.dense_ad, adtype.dense_ad);
+            adtype.sparsity_detector,
+            adtype.coloring_algorithm
         )
     elseif adtype.dense_ad isa AutoZygote
         soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(AutoForwardDiff(), adtype.dense_ad),
-            sparsity_detector = adtype.sparsity_detector,
-            coloring_algorithm = adtype.coloring_algorithm
+            DifferentiationInterface.SecondOrder(AutoForwardDiff(), adtype.dense_ad);
+            adtype.sparsity_detector,
+            adtype.coloring_algorithm
         )
     else
         soadtype = adtype
@@ -235,12 +267,12 @@ function filled_spad(adtype)
             !(adtype.coloring_algorithm isa ADTypes.NoColoringAlgorithm)
         AutoSparse(
             adtype.dense_ad; sparsity_detector = TracerSparsityDetector(),
-            coloring_algorithm = adtype.coloring_algorithm
+            adtype.coloring_algorithm
         )
     elseif !(adtype.sparsity_detector isa ADTypes.NoSparsityDetector) &&
             adtype.coloring_algorithm isa ADTypes.NoColoringAlgorithm
         AutoSparse(
-            adtype.dense_ad; sparsity_detector = adtype.sparsity_detector,
+            adtype.dense_ad; adtype.sparsity_detector,
             coloring_algorithm = GreedyColoringAlgorithm()
         )
     else
@@ -257,9 +289,9 @@ function generate_sparse_adtype(adtype)
     else
         soadtype = adtype
         adtype = AutoSparse(
-            adtype.dense_ad.inner,
-            sparsity_detector = soadtype.sparsity_detector,
-            coloring_algorithm = soadtype.coloring_algorithm
+            adtype.dense_ad.inner;
+            soadtype.sparsity_detector,
+            soadtype.coloring_algorithm
         )
         adtype = filled_spad(adtype)
         soadtype = filled_spad(soadtype)

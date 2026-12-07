@@ -5,6 +5,48 @@ struct AnalysisResults{O, C}
     constraints::C
 end
 
+"""
+    OptimizationCache(prob::OptimizationProblem, opt; kwargs...)
+
+Prepared optimization problem state used by cache-based solvers.
+
+`OptimizationCache` stores the selected optimizer, instantiated objective and
+constraint functions, bounds, constraint limits, callbacks, verbosity settings,
+and solver keyword arguments. Use [`init`](@ref) to construct caches through the
+public solver interface.
+
+# Arguments
+
+- `prob`: the optimization problem to prepare.
+- `opt`: the selected optimization algorithm.
+
+# Keyword Arguments
+
+- `callback`: callback invoked after an optimization step.
+- `maxiters`: maximum number of iterations.
+- `maxtime`: maximum runtime in seconds.
+- `abstol`: absolute tolerance.
+- `reltol`: relative tolerance.
+- `progress`: whether to display progress information.
+- `structural_analysis`: whether to perform structural analysis of the objective.
+- `manifold`: manifold used for the optimization variables.
+- `verbose`: verbosity setting or solver-specific verbosity value.
+- `kwargs...`: solver-specific options.
+
+# Fields
+
+The fields store the instantiated objective, bounds, constraints, callback,
+solver options, and progress state. Concrete solver caches may add fields, so
+solver implementations should expose their supported state through methods
+rather than requiring callers to access fields directly.
+
+# Examples
+
+```julia
+cache = OptimizationCache(prob, alg; maxiters = 100)
+sol = solve!(cache)
+```
+"""
 struct OptimizationCache{
         O, IIP, F <: SciMLBase.AbstractOptimizationFunction{IIP},
         RC, LB, UB, LC, UC, S, P, C, M, V, PR,
@@ -46,11 +88,12 @@ function OptimizationCache(
         verbose = OptimizationVerbosity(),
         kwargs...
     )
-    if isa_dataiterator(prob.p)
-        reinit_cache = OptimizationBase.ReInitCache(prob.u0, iterate(prob.p)[1])
-        reinit_cache_passedon = OptimizationBase.ReInitCache(prob.u0, prob.p)
+    prob_f, prob_p = despecialize(prob.f, prob.p)
+    if isa_dataiterator(prob_p)
+        reinit_cache = OptimizationBase.ReInitCache(prob.u0, iterate(prob_p)[1])
+        reinit_cache_passedon = OptimizationBase.ReInitCache(prob.u0, prob_p)
     else
-        reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob.p)
+        reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob_p)
         reinit_cache_passedon = reinit_cache
     end
 
@@ -63,29 +106,28 @@ function OptimizationCache(
                 verbose isa SciMLLogging.AbstractVerbosityPreset
         )
         # Solver-specific verbosity type (e.g., MadNLP.LogLevels)
-        kwargs = merge(NamedTuple(kwargs), (; verbose = verbose))
+        kwargs = merge(NamedTuple(kwargs), (; verbose))
         processed_verbose = OptimizationVerbosity()
     else
         processed_verbose = _process_verbose_param(verbose)
     end
 
+    needs_second_order_ad =
+        (SciMLBase.requireshessian(opt) && prob.f.hess === nothing) ||
+        (SciMLBase.requiresconshess(opt) && prob.f.cons_h === nothing) ||
+        (SciMLBase.requireslagh(opt) && prob.f.lag_h === nothing)
+
     if !(
             prob.f.adtype isa DifferentiationInterface.SecondOrder ||
-                prob.f.adtype isa AutoZygote
+                prob.f.adtype isa AutoSparse{<:DifferentiationInterface.SecondOrder} ||
+                prob.f.adtype isa AutoZygote || prob.f.adtype isa AutoReactant
         ) &&
-            (
-            SciMLBase.requireshessian(opt) || SciMLBase.requiresconshess(opt) ||
-                SciMLBase.requireslagh(opt)
-        )
+            needs_second_order_ad
         @SciMLMessage(
             lazy"The selected optimization algorithm requires second order derivatives, but `SecondOrder` ADtype was not provided. So a `SecondOrder` with $(prob.f.adtype) for both inner and outer will be created, this can be suboptimal and not work in some cases so an explicit `SecondOrder` ADtype is recommended.",
             processed_verbose, :missing_second_order_ad
         )
-    elseif prob.f.adtype isa AutoZygote &&
-            (
-            SciMLBase.requiresconshess(opt) || SciMLBase.requireslagh(opt) ||
-                SciMLBase.requireshessian(opt)
-        )
+    elseif prob.f.adtype isa AutoZygote && needs_second_order_ad
         @SciMLMessage(
             lazy"The selected optimization algorithm requires second order derivatives, but `AutoZygote` ADtype was provided. So a `SecondOrder` with `AutoZygote` for inner and `AutoForwardDiff` for outer will be created, for choosing another pair an explicit `SecondOrder` ADtype is recommended.",
             processed_verbose, :incompatible_ad_backend
@@ -93,9 +135,9 @@ function OptimizationCache(
     end
 
     f_base = if prob.sense === SciMLBase.MaxSense && !supports_sense(opt)
-        apply_sense(prob.f, prob.sense)
+        apply_sense(prob_f, prob.sense)
     else
-        prob.f
+        prob_f
     end
 
     f = OptimizationBase.instantiate_function(
@@ -103,7 +145,8 @@ function OptimizationCache(
         g = SciMLBase.requiresgradient(opt), h = SciMLBase.requireshessian(opt),
         hv = SciMLBase.requireshessian(opt), fg = SciMLBase.allowsfg(opt),
         fgh = SciMLBase.allowsfgh(opt), cons_j = SciMLBase.requiresconsjac(opt), cons_h = SciMLBase.requiresconshess(opt),
-        cons_vjp = SciMLBase.allowsconsvjp(opt), cons_jvp = SciMLBase.allowsconsjvp(opt), lag_h = SciMLBase.requireslagh(opt)
+        cons_vjp = _request_cons_vjp(opt, f_base), cons_jvp = _request_cons_jvp(opt, f_base),
+        lag_h = SciMLBase.requireslagh(opt)
     )
 
     if structural_analysis
@@ -116,7 +159,8 @@ function OptimizationCache(
     return OptimizationCache(
         opt, f, reinit_cache_passedon, prob.lb, prob.ub, prob.lcons,
         prob.ucons, prob.sense,
-        progress, callback, manifold, AnalysisResults(obj_res, cons_res),
+        progress, despecialize_callback(prob.f, callback), manifold,
+        AnalysisResults(obj_res, cons_res),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
         processed_verbose, prob
     )

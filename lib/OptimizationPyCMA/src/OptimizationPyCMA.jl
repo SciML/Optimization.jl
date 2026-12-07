@@ -1,11 +1,19 @@
 module OptimizationPyCMA
 
 using Reexport
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
+using SciMLLogging: @SciMLMessage
 using PythonCall, SciMLBase
 
 export PyCMAOpt
 
+"""
+    PyCMAOpt()
+
+Optimizer wrapper for Python's `cma` package through PythonCall.
+"""
 struct PyCMAOpt end
 
 # importing PyCMA
@@ -112,7 +120,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PyCMAOpt}
         opt_state = OptimizationBase.OptimizationState(;
             iter = pyconvert(Int, es.countiter),
             u = pyconvert(Vector{Float64}, es.best.x),
-            p = cache.p,
+            cache.p,
             objective = pyconvert(Float64, es.best.f),
             original = es
         )
@@ -133,8 +141,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PyCMAOpt}
     # converting the OptimizationBase.jl Args to PyCMA format
     opt_args = __map_optimizer_args(
         cache, cache.opt; cache.solver_args...,
-        maxiters = maxiters,
-        maxtime = maxtime
+        maxiters,
+        maxtime
     )
 
     # init the CMAopt class
@@ -160,8 +168,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PyCMAOpt}
         cache, cache.opt,
         pyconvert(Vector{Float64}, opt_res.result.xbest),
         pyconvert(Float64, opt_res.result.fbest); original = opt_res,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 

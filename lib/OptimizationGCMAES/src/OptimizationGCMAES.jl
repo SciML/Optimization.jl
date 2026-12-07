@@ -1,11 +1,19 @@
 module OptimizationGCMAES
 
 using Reexport
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
+using SciMLLogging: @SciMLMessage
 using GCMAES, SciMLBase
 
 export GCMAESOpt
 
+"""
+    GCMAESOpt()
+
+Optimizer wrapper for GCMAES.jl gradient-based covariance matrix adaptation.
+"""
 struct GCMAESOpt end
 
 SciMLBase.requiresbounds(::GCMAESOpt) = true
@@ -36,7 +44,7 @@ function __map_optimizer_args(
     end
 
     if !(isnothing(maxtime))
-        mapped_args = (; mapped_args..., maxtime = maxtime)
+        mapped_args = (; mapped_args..., maxtime)
     end
 
     if !isnothing(abstol)
@@ -60,7 +68,7 @@ function SciMLBase.__init(
         prob::SciMLBase.OptimizationProblem,
         opt::GCMAESOpt; σ0 = 0.2, kwargs...
     )
-    return OptimizationCache(prob, opt; σ0 = σ0, kwargs...)
+    return OptimizationCache(prob, opt; σ0, kwargs...)
 end
 
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: GCMAESOpt}
@@ -72,11 +80,9 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: GCMAESOpt}
         return x[1]
     end
 
-    if !isnothing(cache.f.grad)
-        g = function (θ)
-            cache.f.grad(G, θ)
-            return G
-        end
+    g = function (θ)
+        cache.f.grad(G, θ)
+        return G
     end
 
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
@@ -84,8 +90,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: GCMAESOpt}
 
     opt_args = __map_optimizer_args(
         cache, cache.opt; cache.solver_args...,
-        maxiters = maxiters,
-        maxtime = maxtime
+        maxiters,
+        maxtime
     )
 
     t0 = time()
@@ -116,7 +122,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: GCMAESOpt}
         opt_xmin, opt_fmin;
         retcode = Bool(opt_ret) ? SciMLBase.ReturnCode.Success :
             SciMLBase.ReturnCode.Failure,
-        stats = stats
+        stats
     )
 end
 

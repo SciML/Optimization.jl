@@ -16,6 +16,9 @@ Pkg.add("SimpleOptimization");
 ```@docs
 SimpleBFGS
 SimpleLBFGS
+SimpleGradientDescent
+SimpleNewton
+SimpleSOAP
 ```
 
 ## Example
@@ -23,11 +26,26 @@ SimpleLBFGS
 The Rosenbrock function can be optimized using `SimpleBFGS` as follows:
 
 ```@example SimpleOptimization
-using SimpleOptimization, Optimization, ForwardDiff
+using SimpleOptimization, OptimizationBase, ForwardDiff
 rosenbrock(x, p) = (1 - x[1])^2 + 100 * (x[2] - x[1]^2)^2
 x0 = zeros(2)
 p = nothing
-optf = OptimizationFunction(rosenbrock, Optimization.AutoForwardDiff())
+optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoForwardDiff())
 prob = OptimizationProblem(optf, x0, p)
 sol = solve(prob, SimpleBFGS())
+```
+
+The same problem with `SimpleLBFGS`, including box constraints. Any `u0` works;
+a statically sized `u0` (`SVector`) makes the solve allocation-free:
+
+```@example SimpleOptimization
+using StaticArrays: SVector
+x0s = SVector(0.0, 0.0)
+optfs = OptimizationFunction{false}(rosenbrock, OptimizationBase.AutoForwardDiff())
+probs = OptimizationProblem{false}(optfs, x0s, p)
+sol = solve(probs, SimpleLBFGS())
+prob_box = OptimizationProblem{false}(
+    optfs, x0s, p; lb = SVector(-2.0, -2.0), ub = SVector(2.0, 2.0)
+)
+sol_box = solve(prob_box, SimpleLBFGS())
 ```

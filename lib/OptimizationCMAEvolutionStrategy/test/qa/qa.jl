@@ -1,0 +1,17 @@
+using SciMLTesting, OptimizationCMAEvolutionStrategy, JET
+using Test
+
+include(normpath(joinpath(@__DIR__, "..", "..", "..", "..", "test", "qa", "rendered_docs.jl")))
+
+# ExplicitImports findings, all tracked against SciML/Optimization.jl:
+#  * the ignored *_are_public / *_via_owners names are owned by SciMLBase,
+#    OptimizationBase, the backend, or Base and are not (yet) declared public;
+#    the proper fix is upstream `public` declarations, not a local change.
+run_qa(
+    OptimizationCMAEvolutionStrategy;
+    explicit_imports = true,
+    ei_kwargs = (;
+        all_qualified_accesses_via_owners = (; ignore = (:OptimizationStats,)),
+        all_qualified_accesses_are_public = (; ignore = (:BasicLogger, :OptimizationState, :OptimizationStats, :__solve, :_check_and_convert_maxiters, :_check_and_convert_maxtime, :allowscallback, :requiresconshess, :requiresconsjac, :requiresgradient, :requireshessian)),
+    ),
+)

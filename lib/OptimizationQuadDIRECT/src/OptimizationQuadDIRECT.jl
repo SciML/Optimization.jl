@@ -1,11 +1,20 @@
 module OptimizationQuadDIRECT
 
 using Reexport
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
+using SciMLLogging: @SciMLMessage
 using QuadDIRECT, SciMLBase
 
 export QuadDirect
 
+"""
+    QuadDirect()
+
+Optimizer wrapper for QuadDIRECT.jl deterministic global optimization with
+required bound splits.
+"""
 struct QuadDirect end
 
 SciMLBase.allowsbounds(::QuadDirect) = true
@@ -69,8 +78,8 @@ function SciMLBase.__solve(
     end
 
     opt_arg = __map_optimizer_args(
-        prob, opt; maxiters = maxiters, maxtime = maxtime,
-        abstol = abstol, reltol = reltol, verbose = verbose, kwargs...
+        prob, opt; maxiters, maxtime,
+        abstol, reltol, verbose, kwargs...
     )
     t0 = time()
     # root, x0 = !(isnothing(maxiters)) ? QuadDIRECT.analyze(_loss, splits, prob.lb, prob.ub; maxevals = maxiters, kwargs...) : QuadDIRECT.analyze(_loss, splits, prob.lb, prob.ub; kwargs...)
@@ -81,7 +90,7 @@ function SciMLBase.__solve(
     return SciMLBase.build_solution(
         SciMLBase.DefaultOptimizationCache(prob.f, prob.p), opt,
         QuadDIRECT.position(box, x0), QuadDIRECT.value(box);
-        original = root, stats = stats
+        original = root, stats
     )
 end
 

@@ -25,6 +25,14 @@ The five Powell's algorithms of the prima library are provided by the PRIMA.jl p
 
 `COBYLA`: (Constrained Optimization BY Linear Approximations) is for general constrained problems with bound constraints, non-linear constraints, linear equality constraints, and linear inequality constraints.
 
+```@docs
+OptimizationPRIMA.UOBYQA
+OptimizationPRIMA.NEWUOA
+OptimizationPRIMA.BOBYQA
+OptimizationPRIMA.LINCOA
+OptimizationPRIMA.COBYLA
+```
+
 ```@example PRIMA
 using OptimizationBase, OptimizationPRIMA
 
@@ -43,7 +51,7 @@ sol = solve(prob, BOBYQA(), maxiters = 1000)
 sol = solve(prob, LINCOA(), maxiters = 1000)
 
 function con2_c(res, x, p)
-    res .= [x[1] + x[2], x[2] * sin(x[1]) - x[1]]
+    return res .= [x[1] + x[2], x[2] * sin(x[1]) - x[1]]
 end
 optprob = OptimizationFunction(rosenbrock, AutoForwardDiff(), cons = con2_c)
 prob = OptimizationProblem(optprob, x0, _p, lcons = [1, -100], ucons = [1, 100])

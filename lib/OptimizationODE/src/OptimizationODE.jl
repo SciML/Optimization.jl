@@ -1,7 +1,10 @@
 module OptimizationODE
 
 using Reexport
-@reexport using OptimizationBase, SciMLBase
+using SciMLBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
 using LinearAlgebra, ForwardDiff
 using DiffEqBase
 using ADTypes: AutoFiniteDiff
@@ -18,19 +21,61 @@ using SteadyStateDiffEq
 export ODEOptimizer, ODEGradientDescent, RKChebyshevDescent, RKAccelerated, HighOrderDescent
 export DAEOptimizer, DAEMassMatrix
 
+"""
+    ODEOptimizer(solver)
+
+Optimization algorithm that solves the gradient flow steady-state problem with
+the supplied ODE solver.
+"""
 struct ODEOptimizer{T}
     solver::T
 end
 
+"""
+    ODEGradientDescent()
+
+ODE-based gradient descent optimizer using the explicit Euler method.
+"""
 ODEGradientDescent() = ODEOptimizer(Euler())
+
+"""
+    RKChebyshevDescent()
+
+ODE-based gradient descent optimizer using the stabilized ROCK2 Runge-Kutta
+method.
+"""
 RKChebyshevDescent() = ODEOptimizer(ROCK2())
+
+"""
+    RKAccelerated()
+
+ODE-based optimizer using the Tsit5 Runge-Kutta method for accelerated gradient
+flow integration.
+"""
 RKAccelerated() = ODEOptimizer(Tsit5())
+
+"""
+    HighOrderDescent()
+
+ODE-based optimizer using the high-order Vern7 Runge-Kutta method.
+"""
 HighOrderDescent() = ODEOptimizer(Vern7())
 
+"""
+    DAEOptimizer(solver)
+
+Optimization algorithm for constrained problems represented as differential
+algebraic equation steady-state systems.
+"""
 struct DAEOptimizer{T}
     solver::T
 end
 
+"""
+    DAEMassMatrix()
+
+DAE-based optimizer using a Rodas5P mass-matrix formulation.
+"""
 DAEMassMatrix() = DAEOptimizer(Rodas5P(autodiff = AutoFiniteDiff()))
 
 SciMLBase.requiresbounds(::ODEOptimizer) = false
@@ -58,8 +103,8 @@ function SciMLBase.__init(
         maxiters = nothing, kwargs...
     )
     return OptimizationCache(
-        prob, opt; callback = callback, progress = progress, dt = dt,
-        maxiters = maxiters, kwargs...
+        prob, opt; callback, progress, dt,
+        maxiters, kwargs...
     )
 end
 
@@ -69,8 +114,8 @@ function SciMLBase.__init(
         maxiters = nothing, kwargs...
     )
     return OptimizationCache(
-        prob, opt; callback = callback, progress = progress, dt = dt,
-        maxiters = maxiters, kwargs...
+        prob, opt; callback, progress, dt,
+        maxiters, kwargs...
     )
 end
 
@@ -148,7 +193,7 @@ function solve_ode(cache, dt, maxit, u0, p)
     return SciMLBase.build_solution(
         cache, cache.opt, sol.u, cache.f(sol.u, p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
@@ -203,7 +248,7 @@ function solve_dae_mass_matrix(cache, dt, maxit, u0, p)
     u_final = u_ext[1:n]
     return SciMLBase.build_solution(
         cache, cache.opt, u_final, cache.f(u_final, p);
-        retcode = sol.retcode
+        sol.retcode
     )
 end
 
@@ -260,7 +305,7 @@ function solve_dae_implicit(cache, dt, maxit, u0, p)
 
     return SciMLBase.build_solution(
         cache, cache.opt, u_final, cache.f(u_final, p);
-        retcode = sol.retcode
+        sol.retcode
     )
 end
 

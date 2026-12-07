@@ -55,14 +55,51 @@ Below is a catalogue of the solver families exposed by `OptimizationSciPy.jl` to
 
 ### Root Finding & Non-Linear Least Squares *(experimental)*
 
-Support for `ScipyRoot`, `ScipyRootScalar` and `ScipyLeastSquares` is available behind the scenes and will be documented once the APIs stabilise.
+Support for `ScipyRoot`, `ScipyRootScalar` and `ScipyLeastSquares` is available for experimental root-finding and non-linear least-squares workflows.
+
+```@docs
+OptimizationSciPy.ScipyMinimize
+OptimizationSciPy.ScipyNelderMead
+OptimizationSciPy.ScipyPowell
+OptimizationSciPy.ScipyCG
+OptimizationSciPy.ScipyBFGS
+OptimizationSciPy.ScipyNewtonCG
+OptimizationSciPy.ScipyLBFGSB
+OptimizationSciPy.ScipyTNC
+OptimizationSciPy.ScipyCOBYLA
+OptimizationSciPy.ScipyCOBYQA
+OptimizationSciPy.ScipySLSQP
+OptimizationSciPy.ScipyTrustConstr
+OptimizationSciPy.ScipyDogleg
+OptimizationSciPy.ScipyTrustNCG
+OptimizationSciPy.ScipyTrustKrylov
+OptimizationSciPy.ScipyTrustExact
+OptimizationSciPy.ScipyMinimizeScalar
+OptimizationSciPy.ScipyBrent
+OptimizationSciPy.ScipyBounded
+OptimizationSciPy.ScipyGolden
+OptimizationSciPy.ScipyLeastSquares
+OptimizationSciPy.ScipyLeastSquaresTRF
+OptimizationSciPy.ScipyLeastSquaresDogbox
+OptimizationSciPy.ScipyLeastSquaresLM
+OptimizationSciPy.ScipyRootScalar
+OptimizationSciPy.ScipyRoot
+OptimizationSciPy.ScipyLinprog
+OptimizationSciPy.ScipyMilp
+OptimizationSciPy.ScipyDifferentialEvolution
+OptimizationSciPy.ScipyBasinhopping
+OptimizationSciPy.ScipyDualAnnealing
+OptimizationSciPy.ScipyShgo
+OptimizationSciPy.ScipyDirect
+OptimizationSciPy.ScipyBrute
+```
 
 ## Examples
 
 ### Unconstrained minimisation
 
 ```@example SciPy1
-using Optimization, OptimizationSciPy, ADTypes, Zygote
+using OptimizationBase, OptimizationSciPy, ADTypes, Zygote
 
 rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
 x0 = zeros(2)
@@ -78,7 +115,7 @@ sol = solve(prob, ScipyBFGS())
 ### Constrained optimisation with COBYLA
 
 ```@example SciPy2
-using Optimization, OptimizationSciPy
+using OptimizationBase, OptimizationSciPy
 
 # Objective
 obj(x, p) = (x[1] + x[2] - 1)^2
@@ -88,8 +125,9 @@ cons(res, x, p) = (res .= [x[1]^2 + x[2]^2 - 1.0])
 
 x0 = [0.5, 0.5]
 prob = OptimizationProblem(
-    OptimizationFunction(obj; cons = cons),
-    x0, nothing, lcons = [-1e-6], ucons = [1e-6])  # Small tolerance instead of exact equality
+    OptimizationFunction(obj; cons),
+    x0, nothing, lcons = [-1.0e-6], ucons = [1.0e-6]
+)  # Small tolerance instead of exact equality
 
 sol = solve(prob, ScipyCOBYLA())
 @show sol.u, sol.objective
@@ -98,10 +136,10 @@ sol = solve(prob, ScipyCOBYLA())
 ### Differential evolution (global) with custom options
 
 ```@example SciPy3
-using Optimization, OptimizationSciPy, Random, Statistics
+using OptimizationBase, OptimizationSciPy, Random, Statistics
 Random.seed!(123)
 
-ackley(x, p) = -20exp(-0.2*sqrt(mean(x .^ 2))) - exp(mean(cos.(2π .* x))) + 20 + ℯ
+ackley(x, p) = -20exp(-0.2 * sqrt(mean(x .^ 2))) - exp(mean(cos.(2π .* x))) + 20 + ℯ
 x0 = zeros(2)                    # initial guess is ignored by DE
 prob = OptimizationProblem(ackley, x0; lb = [-5.0, -5.0], ub = [5.0, 5.0])
 

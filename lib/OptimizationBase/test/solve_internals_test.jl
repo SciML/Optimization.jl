@@ -25,14 +25,15 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, MockSolver(), prob.u0, prob.f.f(prob.u0, prob.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
 function reset_mock!()
     _mock_ncalls[] = 0
     _mock_kwargs[] = (;)
-    return _mock_u0[] = Float64[]
+    _mock_u0[] = Float64[]
+    return
 end
 
 # Helper: build a simple unconstrained problem
@@ -183,7 +184,7 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, cache.opt, u, cache.f.f(u, cache.reinit_cache.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
@@ -217,7 +218,7 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, MockAlgWithCons(), prob.u0, prob.f.f(prob.u0, prob.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
@@ -298,6 +299,39 @@ end
     prob_ok = OptimizationProblem(f_cons, [1.0, 2.0]; lcons = [-Inf], ucons = [1.0])
     sol = solve_call(prob_ok, MockAlgWithCons())
     @test SciMLBase.successful_retcode(sol)
+
+    # mismatched lengths when both are provided → ArgumentError
+    f_cons2 = OptimizationFunction(
+        (x, p) -> sum(x), SciMLBase.NoAD();
+        cons = (res, x, p) -> (res[1] = x[1]^2 + x[2]^2; res[2] = x[1] * x[2]; nothing)
+    )
+    prob_len_mismatch = OptimizationProblem(
+        f_cons2, [1.0, 2.0]; lcons = [-Inf], ucons = [1.0, 1.0]
+    )
+    err = try
+        solve_call(prob_len_mismatch, MockAlgWithCons())
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError
+    @test occursin("lcons", sprint(showerror, err))
+    @test occursin("ucons", sprint(showerror, err))
+    @test_throws ArgumentError solve_call(
+        OptimizationProblem(
+            f_cons2, [1.0, 2.0]; lcons = [-Inf, -Inf], ucons = [1.0]
+        ),
+        MockAlgWithCons()
+    )
+
+    # matching lengths still work
+    sol_ok2 = solve_call(
+        OptimizationProblem(
+            f_cons2, [1.0, 2.0]; lcons = [-Inf, -Inf], ucons = [1.0, 1.0]
+        ),
+        MockAlgWithCons()
+    )
+    @test SciMLBase.successful_retcode(sol_ok2)
 end
 
 # ============================================================
@@ -383,4 +417,31 @@ end
     @test sol2.cache.prob.f.f === objfun
     @test sol2.cache.prob.f.cons === consfun
     @test sol2.cache.prob.p == p0
+end
+
+# ============================================================
+# Solution wrapping through `problem_type`
+# ============================================================
+
+struct MockDiscretizationMetadata <: SciMLBase.AbstractDiscretizationMetadata{Val(false)} end
+struct MockPDESolution{S} <:
+    SciMLBase.AbstractPDENoTimeSolution{Float64, 1, S, MockDiscretizationMetadata}
+    original_sol::S
+    disc_data::MockDiscretizationMetadata
+end
+function SciMLBase.PDENoTimeSolution(sol, metadata::MockDiscretizationMetadata)
+    return MockPDESolution(sol, metadata)
+end
+
+@testset "solve wraps the solution through the problem's problem_type" begin
+    f = OptimizationFunction((u, p) -> sum(abs2, u))
+    metadata = MockDiscretizationMetadata()
+    prob = OptimizationProblem(f, [1.0, 2.0]; problem_type = metadata)
+    wrapped = solve(prob, MockSolver())
+    @test wrapped isa MockPDESolution
+    @test wrapped.original_sol isa SciMLBase.OptimizationSolution
+    @test wrapped.disc_data === metadata
+    @test solve(prob, MockSolver(); wrap = Val(false)) isa SciMLBase.OptimizationSolution
+    @test solve(OptimizationProblem(f, [1.0, 2.0]), MockSolver()) isa
+        SciMLBase.OptimizationSolution
 end

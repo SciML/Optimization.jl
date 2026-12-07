@@ -1,12 +1,19 @@
 module OptimizationCMAEvolutionStrategy
 
-using Reexport
-@reexport using OptimizationBase
-using CMAEvolutionStrategy
-using OptimizationBase: SciMLBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase: OptimizationBase, OptimizationCache
+using SciMLLogging: @SciMLMessage
+using CMAEvolutionStrategy: CMAEvolutionStrategy, xbest, fbest
+using SciMLBase: SciMLBase
 
 export CMAEvolutionStrategyOpt
 
+"""
+    CMAEvolutionStrategyOpt()
+
+Optimizer wrapper for CMAEvolutionStrategy.jl covariance matrix adaptation.
+"""
 struct CMAEvolutionStrategyOpt end
 
 SciMLBase.allowscallback(opt::CMAEvolutionStrategyOpt) = true
@@ -42,7 +49,12 @@ function __map_optimizer_args(
         maxtime::Union{Number, Nothing} = nothing,
         abstol::Union{Number, Nothing} = nothing,
         reltol::Union{Number, Nothing} = nothing,
-        verbose::Bool = false
+        verbose::Bool = false,
+        # `sigma0` is the initial step size; it is the positional `s0` argument of
+        # `CMAEvolutionStrategy.minimize`, so it is handled in `__solve` and only
+        # captured here to keep it out of the forwarded `kwargs`.
+        sigma0 = nothing,
+        kwargs...
     )
     if !isnothing(reltol)
         @SciMLMessage(
@@ -51,13 +63,15 @@ function __map_optimizer_args(
         )
     end
 
+    mapped_args = (; kwargs...)
     mapped_args = (;
+        mapped_args...,
         lower = prob.lb,
         upper = prob.ub,
         logger = CMAEvolutionStrategy.BasicLogger(
             prob.u0;
             verbosity = verbose ? 1 : 0,
-            callback = callback
+            callback
         ),
     )
 
@@ -66,7 +80,7 @@ function __map_optimizer_args(
     end
 
     if !isnothing(maxtime)
-        mapped_args = (; mapped_args..., maxtime = maxtime)
+        mapped_args = (; mapped_args..., maxtime)
     end
 
     if !isnothing(abstol)
@@ -84,7 +98,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: CMAEvolution
         opt_state = OptimizationBase.OptimizationState(;
             iter = length(opt.logger.fmedian),
             u = curr_u,
-            p = cache.p,
+            cache.p,
             objective = fbest(opt),
             original = opt.logger
         )
@@ -106,12 +120,14 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: CMAEvolution
 
     opt_args = __map_optimizer_args(
         cache, cache.opt; callback = _cb, cache.solver_args...,
-        maxiters = maxiters,
-        maxtime = maxtime
+        maxiters,
+        maxtime
     )
 
+    sigma0 = get(cache.solver_args, :sigma0, 0.1)
+
     t0 = time()
-    opt_res = CMAEvolutionStrategy.minimize(_loss, cache.u0, 0.1; opt_args...)
+    opt_res = CMAEvolutionStrategy.minimize(_loss, cache.u0, sigma0; opt_args...)
     t1 = time()
 
     opt_ret = _cma_retcode(opt_res.stop.reason)
@@ -125,7 +141,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: CMAEvolution
         xbest(opt_res),
         fbest(opt_res); original = opt_res,
         retcode = opt_ret,
-        stats = stats
+        stats
     )
 end
 

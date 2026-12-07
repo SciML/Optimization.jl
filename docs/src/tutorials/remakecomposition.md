@@ -28,7 +28,8 @@ optf = OptimizationFunction(f_schwefel, ADTypes.AutoReverseDiff(compile = true))
 
 x0 = ones(10) .* 200.0
 prob = OptimizationProblem(
-    optf, x0, [418.9829], lb = fill(-500.0, 10), ub = fill(500.0, 10))
+    optf, x0, [418.9829], lb = fill(-500.0, 10), ub = fill(500.0, 10)
+)
 
 @show f_schwefel(x0)
 ```
@@ -46,7 +47,7 @@ res1 = solve(prob, BBO_adaptive_de_rand_1_bin(), maxiters = 4000)
 This is a good start can we converge to the global optimum?
 
 ```@example polyalg
-prob = remake(prob, u0 = res1.minimizer)
+prob = remake(prob, u0 = res1.u)
 res2 = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 100)
 
 @show res2.objective

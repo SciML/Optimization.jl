@@ -1,10 +1,19 @@
 module OptimizationNOMAD
 
 using Reexport
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
+using SciMLLogging: @SciMLMessage
 using NOMAD, SciMLBase
 
 export NOMADOpt
+
+"""
+    NOMADOpt()
+
+Optimizer wrapper for NOMAD.jl mesh adaptive direct search.
+"""
 struct NOMADOpt end
 
 @enum ConstraintBarrierType ExtremeBarrierMethod ProgressiveBarrierMethod
@@ -74,29 +83,7 @@ function SciMLBase.__solve(
         return first(x)
     end
 
-    if prob.f.cons === nothing
-        function bb(x)
-            l = _loss(x)
-            success = !isnan(l) && !isinf(l)
-            count_eval = true
-            return (success, count_eval, [l])
-        end
-    else
-        eqinds = findall(i -> prob.lcons[i] == prob.ucons[i], 1:length(prob.ucons))
-        function bbcons(x)
-            l = _loss(x)
-            c = zeros(eltype(x), length(prob.ucons))
-            prob.f.cons(c, x, prob.p)
-            c -= prob.ucons
-            if !isempty(eqinds)
-                c[eqinds] = abs.(c[eqinds])
-            end
-            success = !isnan(l) && !isinf(l)
-            count_eval = true
-            return (success, count_eval, vcat(l, c))
-        end
-    end
-
+    bb = nothing
     bounds = (;)
     if !isnothing(prob.lb)
         bounds = (; bounds..., lower_bound = prob.lb)
@@ -107,8 +94,23 @@ function SciMLBase.__solve(
     end
 
     if prob.f.cons === nothing
+        bb = function (x)
+            l = _loss(x)
+            success = !isnan(l) && !isinf(l)
+            count_eval = true
+            return (success, count_eval, [l])
+        end
         opt_setup = NOMAD.NomadProblem(length(prob.u0), 1, ["OBJ"], bb; bounds...)
     else
+        bbcons = function (x)
+            l = _loss(x)
+            c = zeros(eltype(x), length(prob.ucons))
+            prob.f.cons(c, x, prob.p)
+            c .= max.(prob.lcons .- c, c .- prob.ucons)
+            success = !isnan(l) && !isinf(l)
+            count_eval = true
+            return (success, count_eval, vcat(l, c))
+        end
         opt_setup = NOMAD.NomadProblem(
             length(prob.u0), 1 + length(prob.ucons),
             vcat("OBJ", fill(strcnsmethod(cons_method), length(prob.ucons))),
@@ -117,8 +119,8 @@ function SciMLBase.__solve(
     end
 
     __map_optimizer_args!(
-        prob, opt_setup, maxiters = maxiters, maxtime = maxtime,
-        abstol = abstol, reltol = reltol, verbose = verbose; kwargs...
+        prob, opt_setup; maxiters, maxtime,
+        abstol, reltol, verbose, kwargs...
     )
 
     t0 = time()
@@ -128,7 +130,7 @@ function SciMLBase.__solve(
     return SciMLBase.build_solution(
         SciMLBase.DefaultOptimizationCache(prob.f, prob.p), opt,
         opt_res.x_best_feas, first(opt_res.bbo_best_feas);
-        original = opt_res, stats = stats
+        original = opt_res, stats
     )
 end
 

@@ -17,6 +17,10 @@ familiar with the SciML ecosystem. It is also very easy to extend to new
 solvers and new problem types. The package is actively maintained and new
 features are added regularly.
 
+```@docs
+Optimization
+```
+
 ## Installation
 
 In most instances you'll want to use some solver directly. For example, to use
@@ -36,10 +40,24 @@ Optimization.jl is simply a bundle/interface over many of these dependencies.
 It may add some optional higher level behavior in the future but at this time
 the top level package does not add any extra behavior.
 
+### `Optimization` or `OptimizationBase`?
+
+`OptimizationBase` defines the interface — `OptimizationProblem`,
+`OptimizationFunction`, `solve` — and is what every solver package depends on,
+so it is what the examples throughout this documentation load:
+
+```julia
+Pkg.add("OptimizationBase")
+```
+
+`Optimization` re-exports that same interface and nothing else, so the two are
+interchangeable for everything shown here. Install whichever you prefer; you
+need only one of them, alongside a solver package.
+
 ## Contributing
 
   - Please refer to the
-    [SciML ColPrac: Contributor's Guide on Collaborative Practices for Community Packages](https://github.com/SciML/ColPrac/blob/master/README.md)
+    [SciML ColPrac: Contributor's Guide on Collaborative Practices for Community Packages](https://sciml.github.io/ColPrac/)
     for guidance on PRs, issues, and other matters relating to contributing to SciML.
 
   - See the [SciML Style Guide](https://github.com/SciML/SciMLStyle) for common coding practices and other style decisions.
@@ -238,13 +256,15 @@ using Markdown
 version = TOML.parse(read("../../Project.toml", String))["version"]
 name = TOML.parse(read("../../Project.toml", String))["name"]
 link_manifest = "https://github.com/SciML/" * name * ".jl/tree/gh-pages/v" * version *
-                "/assets/Manifest.toml"
+    "/assets/Manifest.toml"
 link_project = "https://github.com/SciML/" * name * ".jl/tree/gh-pages/v" * version *
-               "/assets/Project.toml"
-Markdown.parse("""You can also download the
-[manifest]($link_manifest)
-file and the
-[project]($link_project)
-file.
-""")
+    "/assets/Project.toml"
+Markdown.parse(
+    """You can also download the
+    [manifest]($link_manifest)
+    file and the
+    [project]($link_project)
+    file.
+    """
+)
 ```

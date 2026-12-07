@@ -2,7 +2,10 @@
 module OptimizationSciPy
 
 using Reexport
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
+using SciMLLogging: @SciMLMessage
 using SciMLBase
 using PythonCall
 
@@ -29,7 +32,7 @@ function safe_get_message(result)
     if pyisinstance(msg, pybuiltins.list) || pyisinstance(msg, pybuiltins.tuple)
         return join(pyconvert(Vector{String}, msg), ", ")
     end
-    return string(pytypeof(msg))
+    return string(pytype(msg))
 end
 
 # Squash any kind of numeric object down to a Julia Float64.
@@ -101,6 +104,12 @@ end
 abstract type ScipyOptimizer end
 OptimizationBase.supports_sense(::ScipyOptimizer) = true
 
+"""
+    ScipyMinimize(method::String = "BFGS")
+
+Optimizer wrapper for `scipy.optimize.minimize` using the selected SciPy
+`method`.
+"""
 struct ScipyMinimize <: ScipyOptimizer
     method::String
     function ScipyMinimize(method::String)
@@ -118,22 +127,117 @@ struct ScipyMinimize <: ScipyOptimizer
 end
 ScipyMinimize() = ScipyMinimize("BFGS")
 
+"""
+    ScipyNelderMead()
+
+Convenience constructor for `ScipyMinimize("Nelder-Mead")`.
+"""
 ScipyNelderMead() = ScipyMinimize("Nelder-Mead")
+
+"""
+    ScipyPowell()
+
+Convenience constructor for `ScipyMinimize("Powell")`.
+"""
 ScipyPowell() = ScipyMinimize("Powell")
+
+"""
+    ScipyCG()
+
+Convenience constructor for `ScipyMinimize("CG")`.
+"""
 ScipyCG() = ScipyMinimize("CG")
+
+"""
+    ScipyBFGS()
+
+Convenience constructor for `ScipyMinimize("BFGS")`.
+"""
 ScipyBFGS() = ScipyMinimize("BFGS")
+
+"""
+    ScipyNewtonCG()
+
+Convenience constructor for `ScipyMinimize("Newton-CG")`.
+"""
 ScipyNewtonCG() = ScipyMinimize("Newton-CG")
+
+"""
+    ScipyLBFGSB()
+
+Convenience constructor for `ScipyMinimize("L-BFGS-B")`.
+"""
 ScipyLBFGSB() = ScipyMinimize("L-BFGS-B")
+
+"""
+    ScipyTNC()
+
+Convenience constructor for `ScipyMinimize("TNC")`.
+"""
 ScipyTNC() = ScipyMinimize("TNC")
+
+"""
+    ScipyCOBYLA()
+
+Convenience constructor for `ScipyMinimize("COBYLA")`.
+"""
 ScipyCOBYLA() = ScipyMinimize("COBYLA")
+
+"""
+    ScipyCOBYQA()
+
+Convenience constructor for `ScipyMinimize("COBYQA")`.
+"""
 ScipyCOBYQA() = ScipyMinimize("COBYQA")
+
+"""
+    ScipySLSQP()
+
+Convenience constructor for `ScipyMinimize("SLSQP")`.
+"""
 ScipySLSQP() = ScipyMinimize("SLSQP")
+
+"""
+    ScipyTrustConstr()
+
+Convenience constructor for `ScipyMinimize("trust-constr")`.
+"""
 ScipyTrustConstr() = ScipyMinimize("trust-constr")
+
+"""
+    ScipyDogleg()
+
+Convenience constructor for `ScipyMinimize("dogleg")`.
+"""
 ScipyDogleg() = ScipyMinimize("dogleg")
+
+"""
+    ScipyTrustNCG()
+
+Convenience constructor for `ScipyMinimize("trust-ncg")`.
+"""
 ScipyTrustNCG() = ScipyMinimize("trust-ncg")
+
+"""
+    ScipyTrustKrylov()
+
+Convenience constructor for `ScipyMinimize("trust-krylov")`.
+"""
 ScipyTrustKrylov() = ScipyMinimize("trust-krylov")
+
+"""
+    ScipyTrustExact()
+
+Convenience constructor for `ScipyMinimize("trust-exact")`.
+"""
 ScipyTrustExact() = ScipyMinimize("trust-exact")
 
+"""
+    ScipyMinimizeScalar(method::String = "brent")
+
+Optimizer wrapper for `scipy.optimize.minimize_scalar` using the selected
+SciPy `method`.
+"""
 struct ScipyMinimizeScalar <: ScipyOptimizer
     method::String
     function ScipyMinimizeScalar(method::String = "brent")
@@ -145,10 +249,32 @@ struct ScipyMinimizeScalar <: ScipyOptimizer
     end
 end
 
+"""
+    ScipyBrent()
+
+Convenience constructor for `ScipyMinimizeScalar("brent")`.
+"""
 ScipyBrent() = ScipyMinimizeScalar("brent")
+
+"""
+    ScipyBounded()
+
+Convenience constructor for `ScipyMinimizeScalar("bounded")`.
+"""
 ScipyBounded() = ScipyMinimizeScalar("bounded")
+
+"""
+    ScipyGolden()
+
+Convenience constructor for `ScipyMinimizeScalar("golden")`.
+"""
 ScipyGolden() = ScipyMinimizeScalar("golden")
 
+"""
+    ScipyLeastSquares(; method::String = "trf", loss::String = "linear")
+
+Optimizer wrapper for `scipy.optimize.least_squares`.
+"""
 struct ScipyLeastSquares <: ScipyOptimizer
     method::String
     loss::String
@@ -165,10 +291,32 @@ struct ScipyLeastSquares <: ScipyOptimizer
     end
 end
 
+"""
+    ScipyLeastSquaresTRF()
+
+Convenience constructor for `ScipyLeastSquares(method = "trf")`.
+"""
 ScipyLeastSquaresTRF() = ScipyLeastSquares(method = "trf")
+
+"""
+    ScipyLeastSquaresDogbox()
+
+Convenience constructor for `ScipyLeastSquares(method = "dogbox")`.
+"""
 ScipyLeastSquaresDogbox() = ScipyLeastSquares(method = "dogbox")
+
+"""
+    ScipyLeastSquaresLM()
+
+Convenience constructor for `ScipyLeastSquares(method = "lm")`.
+"""
 ScipyLeastSquaresLM() = ScipyLeastSquares(method = "lm")
 
+"""
+    ScipyRootScalar(method::String = "brentq")
+
+Optimizer wrapper for `scipy.optimize.root_scalar`.
+"""
 struct ScipyRootScalar <: ScipyOptimizer
     method::String
     function ScipyRootScalar(method::String = "brentq")
@@ -182,6 +330,11 @@ struct ScipyRootScalar <: ScipyOptimizer
     end
 end
 
+"""
+    ScipyRoot(method::String = "hybr")
+
+Optimizer wrapper for `scipy.optimize.root`.
+"""
 struct ScipyRoot <: ScipyOptimizer
     method::String
     function ScipyRoot(method::String = "hybr")
@@ -197,6 +350,11 @@ struct ScipyRoot <: ScipyOptimizer
     end
 end
 
+"""
+    ScipyLinprog(method::String = "highs")
+
+Optimizer wrapper for `scipy.optimize.linprog`.
+"""
 struct ScipyLinprog <: ScipyOptimizer
     method::String
     function ScipyLinprog(method::String = "highs")
@@ -211,12 +369,53 @@ struct ScipyLinprog <: ScipyOptimizer
     end
 end
 
+"""
+    ScipyMilp()
+
+Optimizer wrapper for `scipy.optimize.milp`.
+"""
 struct ScipyMilp <: ScipyOptimizer end
+
+"""
+    ScipyDifferentialEvolution()
+
+Optimizer wrapper for `scipy.optimize.differential_evolution`.
+"""
 struct ScipyDifferentialEvolution <: ScipyOptimizer end
+
+"""
+    ScipyBasinhopping()
+
+Optimizer wrapper for `scipy.optimize.basinhopping`.
+"""
 struct ScipyBasinhopping <: ScipyOptimizer end
+
+"""
+    ScipyDualAnnealing()
+
+Optimizer wrapper for `scipy.optimize.dual_annealing`.
+"""
 struct ScipyDualAnnealing <: ScipyOptimizer end
+
+"""
+    ScipyShgo()
+
+Optimizer wrapper for `scipy.optimize.shgo`.
+"""
 struct ScipyShgo <: ScipyOptimizer end
+
+"""
+    ScipyDirect()
+
+Optimizer wrapper for `scipy.optimize.direct`.
+"""
 struct ScipyDirect <: ScipyOptimizer end
+
+"""
+    ScipyBrute()
+
+Optimizer wrapper for `scipy.optimize.brute`.
+"""
 struct ScipyBrute <: ScipyOptimizer end
 
 for opt_type in [
@@ -293,7 +492,7 @@ SciMLBase.allowsbounds(::ScipyRoot) = false
 function SciMLBase.__init(
         prob::SciMLBase.OptimizationProblem, opt::ScipyOptimizer;
         cons_tol = 1.0e-6,
-        callback = (args...) -> (false),
+        callback = OptimizationBase.DEFAULT_CALLBACK,
         progress = false,
         kwargs...
     )
@@ -472,12 +671,12 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMinimiz
     try
         result = scipy.optimize.minimize(
             _loss,
-            cache.u0,
-            method = cache.opt.method,
-            jac = jac,
-            hess = hess,
-            bounds = bounds,
-            constraints = constraints,
+            cache.u0;
+            cache.opt.method,
+            jac,
+            hess,
+            bounds,
+            constraints,
             options = pydict(options)
         )
     catch e
@@ -524,8 +723,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMinimiz
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -539,8 +738,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMinimiz
         θ_vec = [θ]
         x = cache.f(θ_vec, cache.p)
         x = isa(x, Tuple) ? x : (x,)
-        opt_state = OptimizationBase.OptimizationState(
-            u = θ_vec, p = cache.p, objective = x[1]
+        opt_state = OptimizationBase.OptimizationState(;
+            u = θ_vec, cache.p, objective = x[1]
         )
         if cache.callback(opt_state, x...)
             error("Optimization halted by callback")
@@ -560,8 +759,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMinimiz
     result = nothing
     try
         result = scipy.optimize.minimize_scalar(
-            _loss,
-            method = cache.opt.method;
+            _loss;
+            cache.opt.method,
             kwargs...
         )
     catch e
@@ -595,8 +794,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMinimiz
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -683,8 +882,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyLeastSq
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -699,8 +898,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyRootSca
         θ_vec = [θ]
         x = cache.f(θ_vec, cache.p)
         x = isa(x, Tuple) ? x : (x,)
-        opt_state = OptimizationBase.OptimizationState(
-            u = θ_vec, p = cache.p, objective = x[1]
+        opt_state = OptimizationBase.OptimizationState(;
+            u = θ_vec, cache.p, objective = x[1]
         )
         if cache.callback(opt_state, x...)
             error("Optimization halted by callback")
@@ -750,7 +949,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyRootSca
     try
         result = scipy.optimize.root_scalar(
             _func;
-            method = cache.opt.method,
+            cache.opt.method,
             kwargs...
         )
     catch e
@@ -799,8 +998,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyRootSca
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -872,8 +1071,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyRoot}
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -928,14 +1127,14 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyLinprog
     result = nothing
     try
         result = scipy.optimize.linprog(
-            c,
-            A_ub = A_ub,
-            b_ub = b_ub,
-            A_eq = A_eq,
-            b_eq = b_eq,
-            bounds = bounds,
-            method = cache.opt.method,
-            options = options
+            c;
+            A_ub,
+            b_ub,
+            A_eq,
+            b_eq,
+            bounds,
+            cache.opt.method,
+            options
         )
     catch e
         if e isa PythonCall.Core.PyException
@@ -975,8 +1174,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyLinprog
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1019,11 +1218,11 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMilp}
     t0 = time()
     result = nothing
     try
-        result = scipy.optimize.milp(
-            c = c,
-            integrality = integrality,
-            bounds = bounds,
-            constraints = constraints,
+        result = scipy.optimize.milp(;
+            c,
+            integrality,
+            bounds,
+            constraints,
             options = nothing
         )
     catch e
@@ -1057,8 +1256,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyMilp}
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1126,8 +1325,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1186,8 +1385,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyBasinho
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1251,8 +1450,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyDualAnn
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1310,7 +1509,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyShgo}
             _loss,
             bounds;
             args = (),
-            constraints = constraints,
+            constraints,
             shgo_kwargs...
         )
     catch e
@@ -1350,8 +1549,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyShgo}
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1411,8 +1610,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyDirect}
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1465,8 +1664,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: ScipyBrute}
     return SciMLBase.build_solution(
         cache, cache.opt, minimizer, minimum;
         original = result,
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -1496,8 +1695,8 @@ function _create_loss(cache; vector_output::Bool = false)
             elseif isa(x, Number)
                 x = (x,)
             end
-            opt_state = OptimizationBase.OptimizationState(
-                u = θ_julia, p = cache.p, objective = sum(abs2, x)
+            opt_state = OptimizationBase.OptimizationState(;
+                u = θ_julia, cache.p, objective = sum(abs2, x)
             )
             if cache.callback(opt_state, x...)
                 error("Optimization halted by callback")
@@ -1518,8 +1717,8 @@ function _create_loss(cache; vector_output::Bool = false)
             elseif isa(x, Number)
                 x = (x,)
             end
-            opt_state = OptimizationBase.OptimizationState(
-                u = θ_julia, p = cache.p, objective = x[1]
+            opt_state = OptimizationBase.OptimizationState(;
+                u = θ_julia, cache.p, objective = x[1]
             )
             if cache.callback(opt_state, x...)
                 error("Optimization halted by callback")

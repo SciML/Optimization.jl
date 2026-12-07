@@ -1,27 +1,34 @@
 module SimpleOptimization
 
-using Reexport
-@reexport using OptimizationBase
-using SciMLBase
-using SciMLBase: _unwrap_val
-using SimpleNonlinearSolve
-using ADTypes
-using LinearAlgebra
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase: OptimizationBase, OptimizationCache, OptimizationFunction,
+    OptimizationProblem
+using SciMLBase: SciMLBase, NonlinearProblem, _unwrap_val
+using SimpleNonlinearSolve: SimpleBroyden, SimpleNewtonRaphson
+using ADTypes: ADTypes
+using LinearAlgebra: I, Symmetric, diag, diagind, dot, eigen, mul!, norm, qr!
+using CommonSolve: CommonSolve, solve
+using LineSearch: StrongWolfeLineSearch
 
 abstract type SimpleOptimizationAlgorithm end
 
 """
-    SimpleLBFGS(; threshold::Union{Val, Int} = Val(10))
+    SimpleLBFGS(;
+        threshold::Union{Val, Int} = Val(10),
+        linesearch = StrongWolfeLineSearch(; maxiters = 50, zoom_maxiters = 50)
+    )
 
 A lightweight, loop-unrolled Limited-memory BFGS (L-BFGS) optimization algorithm.
-This algorithm is designed for small-scale unconstrained optimization problems where
-low overhead is critical.
+This algorithm is designed for small-scale optimization problems where low overhead
+is critical.
 
 ## Arguments
 
   - `threshold`: The number of past iterations to store for approximating the inverse
     Hessian. Default is `Val(10)`. Can be specified as either a `Val` type for compile-time
     optimization or an `Int`.
+  - `linesearch`: A `LineSearch.StrongWolfeLineSearch` used for step-size selection.
 
 ## Description
 
@@ -29,8 +36,13 @@ low overhead is critical.
 last `threshold` iterations of gradient information. This makes it memory-efficient
 for problems with many variables while still achieving superlinear convergence.
 
-Internally, it wraps `SimpleLimitedMemoryBroyden` from SimpleNonlinearSolve.jl to find
-the root of the gradient (i.e., the stationary point of the objective).
+Minimizes the objective with a Strong Wolfe line search. Supports box constraints
+(`lb`/`ub`) via projection. Works with any `u0`; a statically sized `u0`
+(e.g. `SVector`) keeps the solve allocation-free.
+
+`ReturnCode.Success` when the projected gradient meets the tolerance,
+`ReturnCode.MaxIters` when the iteration limit is hit, and `ReturnCode.Failure`
+on a non-finite iterate or a failed line search.
 
 ## Example
 
@@ -44,10 +56,18 @@ prob = OptimizationProblem(optf, x0)
 sol = solve(prob, SimpleLBFGS())
 ```
 """
-struct SimpleLBFGS{Threshold} <: SimpleOptimizationAlgorithm end
+struct SimpleLBFGS{Threshold, LS} <: SimpleOptimizationAlgorithm
+    linesearch::LS
+end
 
 __get_threshold(::SimpleLBFGS{threshold}) where {threshold} = Val(threshold)
-SimpleLBFGS(; threshold::Union{Val, Int} = Val(10)) = SimpleLBFGS{_unwrap_val(threshold)}()
+function SimpleLBFGS(;
+        threshold::Union{Val, Int} = Val(10),
+        linesearch = StrongWolfeLineSearch(; maxiters = 50, zoom_maxiters = 50)
+    )
+    return SimpleLBFGS{_unwrap_val(threshold), typeof(linesearch)}(linesearch)
+end
+SciMLBase.allowsbounds(::SimpleLBFGS) = true
 
 """
     SimpleBFGS()
@@ -155,10 +175,175 @@ function instantiate_gradient(f, adtype::ADTypes.AbstractADType)
     strtind = isnothing(_strtind) ? 5 : _strtind + 5
     open_nrmlbrkt_ind = findfirst('(', adtypestr)
     open_squigllybrkt_ind = findfirst('{', adtypestr)
-    open_brkt_ind = isnothing(open_squigllybrkt_ind) ? open_nrmlbrkt_ind :
+    open_brkt_ind = if isnothing(open_squigllybrkt_ind)
+        open_nrmlbrkt_ind
+    elseif isnothing(open_nrmlbrkt_ind)
+        open_squigllybrkt_ind
+    else
         min(open_nrmlbrkt_ind, open_squigllybrkt_ind)
-    adpkg = adtypestr[strtind:(open_brkt_ind - 1)]
+    end
+    lastidx = isnothing(open_brkt_ind) ? lastindex(adtypestr) : (open_brkt_ind - 1)
+    adpkg = adtypestr[strtind:lastidx]
     throw(ArgumentError("The passed automatic differentiation backend choice is not available. Please load the corresponding AD package $adpkg."))
+end
+
+@inline _as_u(x, g) = convert(typeof(x), g)
+
+@inline _project(x, ::Nothing, ::Nothing) = x
+@inline _project(x, lb, ub) = clamp.(x, lb, ub)
+
+@inline _projected_gradient(x, g, ::Nothing, ::Nothing) = g
+@inline _projected_gradient(x, g, lb, ub) = x - _project(x - g, lb, ub)
+
+@inline _feasible_direction(x, direction, ::Nothing, ::Nothing) = direction
+@inline function _feasible_direction(x, direction, lb, ub)
+    return map(x, direction, lb, ub) do xi, di, li, ui
+        ((xi ≤ li && di < 0) || (xi ≥ ui && di > 0)) ? zero(di) : di
+    end
+end
+
+@inline _max_feasible_step(x, direction, ::Nothing, ::Nothing, α_max) = α_max
+@inline function _max_feasible_step(x, direction, lb, ub, α_max)
+    α = α_max
+    for i in eachindex(x)
+        if direction[i] > 0
+            α = min(α, (ub[i] - x[i]) / direction[i])
+        elseif direction[i] < 0
+            α = min(α, (lb[i] - x[i]) / direction[i])
+        end
+    end
+    return max(α, zero(α))
+end
+
+@inline function _objective_line_search(
+        ls_cache, f, grad_f, p, x, fx, g, direction, lb, ub
+    )
+    T = eltype(x)
+    α_max = _max_feasible_step(x, direction, lb, ub, T(ls_cache.α_max))
+    α_max ≤ zero(T) && return x, fx, g, false
+
+    ls = CommonSolve.solve!(ls_cache, x, direction; α_max)
+    ls.retcode == SciMLBase.ReturnCode.Success || return x, fx, g, false
+
+    candidate = _project(x + T(ls.step_size) * direction, lb, ub)
+    return candidate, T(f(candidate, p)), _as_u(x, grad_f(candidate, p)), true
+end
+
+@inline function _lbfgs_direction(g, s_hist, y_hist, pseudo_iteration, ::Val{M}) where {M}
+    T = eltype(g)
+    α = ntuple(_ -> zero(T), Val(M))
+    q = g
+    lower = pseudo_iteration - M
+    upper = pseudo_iteration - 1
+
+    for index in upper:-1:lower
+        index < 1 && continue
+        j = mod1(index, M)
+        s, y = s_hist[j], y_hist[j]
+        ρ = inv(dot(y, s))
+        α = Base.setindex(α, ρ * dot(s, q), j)
+        q -= α[j] * y
+    end
+
+    r = q
+    if pseudo_iteration > 1
+        j = mod1(upper, M)
+        s, y = s_hist[j], y_hist[j]
+        r = (dot(s, y) / sum(abs2, y)) * q
+    end
+
+    for index in lower:upper
+        index < 1 && continue
+        j = mod1(index, M)
+        s, y = s_hist[j], y_hist[j]
+        ρ = inv(dot(y, s))
+        r += s * (α[j] - ρ * dot(y, r))
+    end
+    return -r
+end
+
+@inline function _store_history(s_hist, y_hist, pseudo_iteration, s, y, ::Val{M}) where {M}
+    j = mod1(pseudo_iteration, M)
+    return Base.setindex(s_hist, s, j), Base.setindex(y_hist, y, j)
+end
+
+@inline function _lbfgs(
+        grad_f, f, p, x0, lb, ub,
+        maxiters, abstol, reltol, linesearch, ::Val{M}
+    ) where {M}
+    T = eltype(x0)
+    x = _project(x0, lb, ub)
+    fx = T(f(x, p))
+    g = _as_u(x, grad_f(x, p))
+    default_tol = sqrt(eps(T))
+    abs_tol = abstol === nothing ? default_tol : max(T(abstol), default_tol)
+    rel_tol = reltol === nothing ? zero(T) : max(T(reltol), zero(T))
+    initial_residual = maximum(abs, _projected_gradient(x, g, lb, ub))
+    tol = max(abs_tol, rel_tol * initial_residual)
+    zero_x = zero(x)
+    s_hist = ntuple(_ -> zero_x, Val(M))
+    y_hist = ntuple(_ -> zero_x, Val(M))
+    pseudo_iteration = 0
+    retcode = SciMLBase.ReturnCode.MaxIters
+    iters = 0
+
+    optf = OptimizationFunction{false}(f; grad = grad_f)
+    ls_cache = CommonSolve.init(
+        OptimizationProblem{false}(optf, x, p), linesearch, fx, x
+    )
+
+    for i in 1:maxiters
+        if !isfinite(fx) || !all(isfinite, g)
+            retcode = SciMLBase.ReturnCode.Failure
+            break
+        end
+        if maximum(abs, _projected_gradient(x, g, lb, ub)) ≤ tol
+            retcode = SciMLBase.ReturnCode.Success
+            break
+        end
+        iters = i
+
+        pseudo_iteration += 1
+        direction = _feasible_direction(
+            x, _lbfgs_direction(g, s_hist, y_hist, pseudo_iteration, Val(M)), lb, ub
+        )
+        if dot(direction, g) ≥ zero(T)
+            pseudo_iteration = 1
+            direction = _feasible_direction(x, -g, lb, ub)
+        end
+        if maximum(abs, direction) ≤ eps(T)
+            retcode = SciMLBase.ReturnCode.Failure
+            break
+        end
+
+        x_next, fx_next, g_next, accepted = _objective_line_search(
+            ls_cache, f, grad_f, p, x, fx, g, direction, lb, ub
+        )
+        if !accepted
+            retcode = SciMLBase.ReturnCode.Failure
+            break
+        end
+
+        s, y = x_next - x, g_next - g
+        curvature = dot(s, y)
+        curvature_floor = sqrt(eps(T)) * max(norm(s) * norm(y), eps(T))
+        if !isfinite(curvature) || curvature ≤ curvature_floor
+            pseudo_iteration = 0
+        else
+            s_hist, y_hist = _store_history(
+                s_hist, y_hist, pseudo_iteration, s, y, Val(M)
+            )
+        end
+        x, fx, g = x_next, fx_next, g_next
+    end
+    if retcode == SciMLBase.ReturnCode.MaxIters
+        if !isfinite(fx) || !all(isfinite, g)
+            retcode = SciMLBase.ReturnCode.Failure
+        elseif maximum(abs, _projected_gradient(x, g, lb, ub)) ≤ tol
+            retcode = SciMLBase.ReturnCode.Success
+        end
+    end
+    return x, fx, retcode, iters
 end
 
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleLBFGS}
@@ -170,37 +355,35 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleLBFGS}
     abstol = cache.solver_args.abstol
     reltol = cache.solver_args.reltol
 
-    f = Base.Fix2(cache.f.f, cache.p)
-    adtype = cache.f.adtype
-    ∇f_inner = instantiate_gradient(f, adtype)
-    # Wrap gradient to take (u, p) as NonlinearProblem expects
-    ∇f = (u, _) -> ∇f_inner(u)
+    u0 = cache.u0
+    U = typeof(u0)
+    T = eltype(u0)
 
-    nlprob = NonlinearProblem(∇f, cache.u0)
-    nlsol = solve(
-        nlprob,
-        SimpleLimitedMemoryBroyden(;
-            threshold = __get_threshold(cache.opt),
-            linesearch = Val(false)
-        );
-        maxiters = maxiters,
-        abstol = abstol,
-        reltol = reltol
+    ∇f_inner = instantiate_gradient(Base.Fix2(cache.f.f, cache.p), cache.f.adtype)
+    grad_f = (u, _) -> convert(U, ∇f_inner(u))
+
+    ls = cache.opt.linesearch
+    ls isa StrongWolfeLineSearch ||
+        throw(ArgumentError("SimpleLBFGS requires a StrongWolfeLineSearch"))
+    typed_linesearch = StrongWolfeLineSearch(;
+        ls.autodiff,
+        c1 = T(ls.c1), c2 = T(ls.c2),
+        α_init = T(ls.α_init), α_max = T(ls.α_max),
+        ls.maxiters, ls.zoom_maxiters
     )
-    θ = nlsol.u
 
-    stats = OptimizationBase.OptimizationStats(;
-        iterations = maxiters,
-        time = 0.0,
-        fevals = 0
+    lb = cache.lb === nothing ? nothing : convert(U, cache.lb)
+    ub = cache.ub === nothing ? nothing : convert(U, cache.ub)
+
+    t0 = time()
+    u, objective, retcode, iters = _lbfgs(
+        grad_f, cache.f.f, cache.p, u0, lb, ub, maxiters, abstol, reltol,
+        typed_linesearch, __get_threshold(cache.opt)
     )
     return SciMLBase.build_solution(
-        cache, cache.opt,
-        θ,
-        cache.f(θ, cache.p);
-        original = nlsol,
-        retcode = nlsol.retcode,
-        stats = stats
+        cache, cache.opt, u, objective;
+        retcode,
+        stats = OptimizationBase.OptimizationStats(; iterations = iters, time = time() - t0)
     )
 end
 
@@ -222,10 +405,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleBFGS}
     nlprob = NonlinearProblem(∇f, cache.u0)
     nlsol = solve(
         nlprob,
-        SimpleBroyden(; linesearch = Val(false));
-        maxiters = maxiters,
-        abstol = abstol,
-        reltol = reltol
+        SimpleBroyden(; linesearch = nothing);
+        maxiters,
+        abstol,
+        reltol
     )
     θ = nlsol.u
 
@@ -239,8 +422,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleBFGS}
         θ,
         cache.f(θ, cache.p);
         original = nlsol,
-        retcode = nlsol.retcode,
-        stats = stats
+        nlsol.retcode,
+        stats
     )
 end
 
@@ -283,8 +466,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleGradie
         cache, cache.opt,
         θ,
         cache.f(θ, cache.p);
-        retcode = retcode,
-        stats = stats
+        retcode,
+        stats
     )
 end
 
@@ -307,9 +490,9 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleNewton
     nlsol = solve(
         nlprob,
         SimpleNewtonRaphson();
-        maxiters = maxiters,
-        abstol = abstol,
-        reltol = reltol
+        maxiters,
+        abstol,
+        reltol
     )
     θ = nlsol.u
 
@@ -323,14 +506,16 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleNewton
         θ,
         cache.f(θ, cache.p);
         original = nlsol,
-        retcode = nlsol.retcode,
-        stats = stats
+        nlsol.retcode,
+        stats
     )
 end
 
 """
-    SimpleSOAP(; eta=3e-3, beta=(0.95, 0.95), shampoo_beta=-1.0, epsilon=1e-8,
-                 freq=10, max_dim=10000, weight_decay=0.01)
+    SimpleSOAP(;
+        eta = 3.0e-3, beta = (0.95, 0.95), shampoo_beta = -1.0, epsilon = 1.0e-8,
+        freq = 10, max_dim = 10000, weight_decay = 0.01
+    )
 
 SOAP optimizer (ShampoO with Adam in the Preconditioner's eigenbasis).
 For matrix-valued parameters, runs AdamW in the eigenbasis of Shampoo's
@@ -412,7 +597,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: SimpleSOAP}
         θ,
         cache.f(θ, cache.p);
         retcode = SciMLBase.ReturnCode.MaxIters,
-        stats = stats
+        stats
     )
 end
 

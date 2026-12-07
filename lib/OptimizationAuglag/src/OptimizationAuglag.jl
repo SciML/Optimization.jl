@@ -2,7 +2,9 @@ module OptimizationAuglag
 
 using Reexport
 using SciMLBase
-@reexport using OptimizationBase
+# Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
+# which the user loads directly. This package's public surface is its own solvers.
+using OptimizationBase
 using SciMLBase: OptimizationProblem, OptimizationFunction, OptimizationStats
 using LinearAlgebra: norm
 
@@ -10,6 +12,21 @@ export AugLag
 
 include("auglag_function.jl")
 
+"""
+    AugLag(; inner, kwargs...)
+
+Augmented Lagrangian optimizer that solves constrained Optimization.jl problems
+by repeatedly calling an inner optimizer on the augmented objective.
+
+## Keyword Arguments
+
+  - `inner`: Inner optimizer used for the augmented subproblems.
+  - `τ`: Constraint violation contraction threshold.
+  - `γ`: Penalty growth factor.
+  - `ϵ`, `ϵ_primal`, `ϵ_dual`: Convergence tolerances.
+  - `ρ_init`: Initial penalty parameter. If `nothing`, a problem-scaled value is chosen.
+  - `inner_kwargs`: Keyword arguments forwarded to the inner optimizer.
+"""
 struct AugLag{I, T, R, K}
     inner::I
     τ::T
@@ -47,7 +64,8 @@ SciMLBase.allowsbounds(::AugLag) = true
 SciMLBase.requiresgradient(::AugLag) = true
 SciMLBase.allowsfg(::AugLag) = true
 SciMLBase.allowsconstraints(::AugLag) = true
-SciMLBase.requiresconsjac(::AugLag) = true
+SciMLBase.allowsconsvjp(::AugLag) = true
+SciMLBase.requiresconsvjp(::AugLag) = true
 
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AugLag}
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
@@ -112,7 +130,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AugLag}
             SciMLBase.allowsbounds(cache.opt.inner)
         OptimizationProblem(
             auglag_optf, cache.u0, cache.p;
-            lb = cache.lb, ub = cache.ub
+            cache.lb, cache.ub
         )
     else
         OptimizationProblem(auglag_optf, cache.u0, cache.p)
@@ -190,8 +208,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AugLag}
         r_dual = ρ * r_primal
         ϵ_dual_eff = max(ϵ_dual, ϵ_primal * ρ)
 
-        opt_state = OptimizationBase.OptimizationState(
-            iter = i, u = θ, objective = res.objective,
+        opt_state = OptimizationBase.OptimizationState(;
+            iter = i, u = θ, res.objective,
             original = (;
                 r_primal, r_dual, r_compl,
                 λ, μ_upper, μ_lower, ρ,
@@ -257,8 +275,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AugLag}
     end
 
     return SciMLBase.build_solution(
-        cache, cache.opt, θ, obj,
-        stats = stats, retcode = opt_ret
+        cache, cache.opt, θ, obj;
+        stats, retcode = opt_ret
     )
 end
 
