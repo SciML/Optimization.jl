@@ -188,8 +188,7 @@ function OptimizationBase.__solve(
     )
 end
 
-# Mock solver with has_init = true that also allows constraints, so a constrained
-# problem routes through the real OptimizationCache (not DefaultOptimizationCache).
+# has_init routes the constrained problem through the real OptimizationCache.
 struct MockSolverWithInitCons end
 SciMLBase.has_init(::MockSolverWithInitCons) = true
 OptimizationBase.allowsconstraints(::MockSolverWithInitCons) = true
@@ -388,35 +387,45 @@ end
 
 @testset "cache retains the original problem" begin
     objfun = (x, p) -> sum(abs2, x) + sum(p)
-    # Raw, un-instantiated constraint: takes p explicitly and is not p-baked.
-    consfun = (res, x, p) -> (res .= x[1]^2 + x[2]^2)
+    consfun = (res, x, p) -> (res .= x[1]^2 + x[2]^2 - p[1])
     f = OptimizationFunction(objfun, SciMLBase.NoAD(); cons = consfun)
     p0 = [3.0, 5.0]
     prob = OptimizationProblem(f, [0.5, 0.5], p0; lcons = [0.0], ucons = [2.0])
 
-    # `init` does not remake the problem, so the cache holds it by identity.
     cache = init(prob, MockSolverWithInitCons())
     @test cache.prob === prob
 
     sol = solve!(cache)
-    # The original problem is recoverable from the solution via the cache.
     @test sol.cache.prob === prob
     @test sol.cache.prob.p === p0
     @test sol.cache.prob.f.f === objfun
-    # The original constraint is the raw user function, not the p-baked closure
-    # that the instantiated cache function carries.
     @test sol.cache.prob.f.cons === consfun
     @test sol.cache.f.cons !== consfun
+    res = zeros(1)
+    sol.cache.prob.f.cons(res, [1.0, 2.0], [4.0])
+    @test res == [1.0]
     @test sol.cache.prob.lcons == [0.0]
     @test sol.cache.prob.ucons == [2.0]
 
-    # The end-to-end `solve` path remakes the problem, but the stored problem is
-    # still an OptimizationProblem carrying the original objective and parameters.
+    # `solve` remakes the problem, so identity does not hold on this path.
     sol2 = solve(prob, MockSolverWithInitCons())
     @test sol2.cache.prob isa OptimizationProblem
     @test sol2.cache.prob.f.f === objfun
     @test sol2.cache.prob.f.cons === consfun
     @test sol2.cache.prob.p == p0
+end
+
+# Released OptimizationPRIMA versions construct the cache from these 14 arguments.
+@testset "positional cache constructor without a problem" begin
+    prob = OptimizationProblem(OptimizationFunction((x, p) -> sum(abs2, x)), [1.0])
+    cache = init(prob, MockSolverWithInit())
+    legacy = OptimizationBase.OptimizationCache(
+        cache.opt, cache.f, cache.reinit_cache, cache.lb, cache.ub, cache.lcons,
+        cache.ucons, cache.sense, cache.progress, cache.callback, cache.manifold,
+        cache.analysis_results, cache.solver_args, cache.verbose
+    )
+    @test legacy.prob === nothing
+    @test solve!(legacy).retcode == ReturnCode.Success
 end
 
 # ============================================================
