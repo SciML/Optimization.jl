@@ -191,7 +191,7 @@ function _adaptive_context(prob)
     )
     return (
         objectives = obj.mof.f, jac = obj.mof.jac,
-        iip_jac = isinplace(obj.mof), adtype = of.adtype, weights = obj.weights,
+        iip_jac = SciMLBase.isinplace(obj.mof), adtype = of.adtype, weights = obj.weights,
     )
 end
 

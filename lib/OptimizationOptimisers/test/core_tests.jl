@@ -114,10 +114,10 @@ import SciMLBase
         end
         sol = solve(
             prob,
-            Optimisers.Adam(0.1),
+            Optimisers.Adam(0.1);
             maxiters = 1000,
             progress = false,
-            callback = callback
+            callback
         )
     end
 
@@ -207,7 +207,7 @@ end
     @test res.stats.fevals == 50 * length(data)
     @test res.stats.gevals == 50 * length(data)
 
-    res = OptimizationBase.solve(prob, Optimisers.Adam(), callback = callback, epochs = 100)
+    res = OptimizationBase.solve(prob, Optimisers.Adam(); callback, epochs = 100)
 
     @test res.objective < 1.0e-3
 
@@ -215,7 +215,7 @@ end
     optf = OptimizationFunction(loss, AutoZygote())
     prob = OptimizationProblem(optf, ps_ca, data)
 
-    res = OptimizationBase.solve(prob, Optimisers.Adam(), callback = callback, epochs = 10000)
+    res = OptimizationBase.solve(prob, Optimisers.Adam(); callback, epochs = 10000)
 
     @test res.objective < 1.0e-4
 end
@@ -327,4 +327,24 @@ end
         maxiters = 10
     )
     @test sol.u.data ≈ [-1.0e9, -1.0e9]
+end
+
+# Default callback must be a stable const so init with/without kwargs share a cache type.
+@testset "DEFAULT_CALLBACK type stability across kwargs" begin
+    loss(x, p) = (p[1] - x[1])^2 + (p[2] - x[2])^2
+    optf = OptimizationFunction(loss, OptimizationBase.AutoForwardDiff())
+    prob = OptimizationProblem(optf, zeros(2), [1.0, 2.0])
+    @test typeof(OptimizationBase.init(prob, Optimisers.Adam())) ==
+        typeof(OptimizationBase.init(prob, Optimisers.Adam(); maxiters = 100))
+end
+
+@testset "User-supplied gradient without AD" begin
+    # With no AD backend and no `fg`, the solver evaluates the objective itself and must
+    # pass the parameters to it.
+    loss(u, p) = sum(abs2, u .- p)
+    grad!(G, u, p) = (G .= 2 .* (u .- p))
+    optf = OptimizationFunction(loss; grad = grad!)
+    prob = OptimizationProblem(optf, zeros(2), [1.0, 2.0])
+    sol = solve(prob, Optimisers.Adam(0.1), maxiters = 1000)
+    @test sol.u ≈ [1.0, 2.0] atol = 1.0e-3
 end

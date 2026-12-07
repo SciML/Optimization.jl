@@ -1,17 +1,13 @@
 module OptimizationLBFGSB
 
-using Reexport
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
 # which the user loads directly. This package's public surface is its own solvers.
-using OptimizationBase
-import SciMLBase
+using OptimizationBase: OptimizationBase, OptimizationCache, deduce_retcode
 using SciMLLogging: @SciMLMessage
-using DocStringExtensions
+using DocStringExtensions: TYPEDEF
 import LBFGSB as LBFGSBJL
-using SciMLBase: OptimizationStats
-using SciMLBase: ReturnCode
+using SciMLBase: SciMLBase, OptimizationStats, ReturnCode
 using OptimizationBase.LinearAlgebra: norm
-using OptimizationBase: deduce_retcode
 
 """
 $(TYPEDEF)
@@ -73,7 +69,7 @@ function __map_optimizer_args(
     mapped_args = (;)
 
     if cache.lb !== nothing && cache.ub !== nothing
-        mapped_args = (; mapped_args..., lb = cache.lb, ub = cache.ub)
+        mapped_args = (; mapped_args..., cache.lb, cache.ub)
     end
 
     if !isnothing(maxiters)
@@ -89,8 +85,6 @@ end
 
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
-
-    local x
 
     solver_kwargs = __map_optimizer_args(cache, cache.opt; maxiters, cache.solver_args...)
 
@@ -187,7 +181,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
 
             res = optimizer(
                 _loss, aug_grad, θ, bounds; solver_kwargs...,
-                m = cache.opt.m, pgtol = sqrt(ϵ), maxiter = maxiters / 100
+                cache.opt.m, pgtol = sqrt(ϵ), maxiter = maxiters / 100
             )
 
             θ = res[2]
@@ -216,16 +210,16 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
             time = 0.0, fevals = maxiters, gevals = maxiters
         )
         return SciMLBase.build_solution(
-            cache, cache.opt, res[2], cache.f(res[2], cache.p)[1],
-            stats = stats, retcode = opt_ret
+            cache, cache.opt, res[2], cache.f(res[2], cache.p)[1];
+            stats, retcode = opt_ret
         )
     else
-        iter_count = Ref(0)
+        ub_iter_count = Ref(0)
         encountered_inf_nan = Ref(false)
 
-        _loss = function (θ)
+        ub_loss = function (θ)
             x = cache.f(θ, cache.p)
-            iter_count[] += 1
+            ub_iter_count[] += 1
             # Track if we encounter Inf/NaN values in the objective
             if !isfinite(x[1])
                 encountered_inf_nan[] = true
@@ -267,7 +261,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
         t0 = time()
 
         res = optimizer(
-            _loss, _grad!, cache.u0, bounds; m = cache.opt.m, solver_kwargs...
+            ub_loss, _grad!, cache.u0, bounds; cache.opt.m, solver_kwargs...
         )
 
         # Extract the task message from the result
@@ -298,7 +292,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
         )
 
         return SciMLBase.build_solution(
-            cache, cache.opt, res[2], res[1], stats = stats,
+            cache, cache.opt, res[2], res[1]; stats,
             retcode = opt_ret, original = optimizer
         )
     end

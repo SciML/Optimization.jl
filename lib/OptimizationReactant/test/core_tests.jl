@@ -191,6 +191,22 @@ using Test
         @test Hso[1] ≈ Hc[1]
         @test Hso[2] ≈ Hc[2]
         @test f_oop.lag_h(xc, σ, λ, p) ≈ Lref
+
+        # A user-supplied `cons_j` takes precedence over differentiating `cons` for the
+        # products as well.
+        jcalls = Ref(0)
+        my_cons_j(J, x, p) = (jcalls[] += 1; J .= ForwardDiff.jacobian(x -> cons_oop(x, p), x))
+        optf_cj = OptimizationFunction(
+            rosenbrock, AutoReactant(); cons = cons_iip, cons_j = my_cons_j
+        )
+        f_cj = OptimizationBase.instantiate_function(
+            optf_cj, x0, AutoReactant(), p, 2; cons_vjp = true, cons_jvp = true
+        )
+        f_cj.cons_vjp(vjp, xc, w)
+        @test vjp ≈ Jref' * w
+        f_cj.cons_jvp(jvp, xc, v)
+        @test jvp ≈ Jref * v
+        @test jcalls[] == 2
     end
 
     @testset "user-supplied derivatives are preserved" begin
@@ -237,7 +253,7 @@ using Test
         @test sol.u ≈ [3.0, 4.0] atol = 1.0e-6
 
         cons(res, x, p) = (res[1] = x[1]^2 + x[2]^2)
-        optf_c = OptimizationFunction(quadratic, AutoReactant(); cons = cons)
+        optf_c = OptimizationFunction(quadratic, AutoReactant(); cons)
         prob_c = OptimizationProblem(
             optf_c, [1.0, 2.0], [3.0, 4.0]; lcons = [-Inf], ucons = [4.0]
         )
@@ -246,5 +262,62 @@ using Test
         cons(res, sol_c.u, nothing)
         @test res[1] ≈ 4.0 rtol = 1.0e-3
         @test sol_c.objective ≈ 9.0 rtol = 1.0e-3
+    end
+end
+
+@testset "despecialized problems" begin
+    using SciMLBase: AutoDespecialize, AutoSpecialize, DespecializedParameters
+    rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
+    quadratic(x, p) = sum(abs2, x .- p)
+    struct DespecializedTestParams{F, A}
+        apply::F
+        tunable::A
+    end
+    obj_struct(x, p) = sum(abs2, x .- p.apply(p.tunable))
+    x0 = zeros(2)
+    p = [1.0, 100.0]
+    p_struct = DespecializedTestParams(v -> v .^ 2, [1.0, 2.0])
+    for spec in (AutoSpecialize, AutoDespecialize)
+        @testset "$spec" begin
+            for (obj, q) in ((rosenbrock, p), (obj_struct, p_struct))
+                f, fp = OptimizationBase.despecialize(
+                    OptimizationFunction{true, spec}(obj, AutoReactant()), q
+                )
+                @test f.f isa OptimizationBase.DespecializedFunction
+                @test (fp isa DespecializedParameters) == (spec === AutoDespecialize)
+                fi = OptimizationBase.instantiate_function(
+                    f, OptimizationBase.ReInitCache(copy(x0), fp), AutoReactant(), 0;
+                    g = true, fg = true, h = true
+                )
+                ref = ForwardDiff.gradient(x -> obj(x, q), x0)
+                G = zeros(2)
+                fi.grad(G, x0)
+                @test G ≈ ref
+                G .= 0
+                @test fi.fg(G, x0) ≈ obj(x0, q)
+                @test G ≈ ref
+                H = zeros(2, 2)
+                fi.hess(H, x0)
+                @test H ≈ ForwardDiff.hessian(x -> obj(x, q), x0)
+            end
+
+            prob = OptimizationProblem(
+                OptimizationFunction{true, spec}(quadratic, AutoReactant()),
+                zeros(3), [1.0, 2.0, 3.0]
+            )
+            sol = solve(prob, Optimisers.Adam(0.1); maxiters = 300)
+            @test sol.objective < 1.0e-2
+            @test (sol.cache.p isa DespecializedParameters) == (spec === AutoDespecialize)
+            prob_r = remake(
+                prob; u0 = Reactant.to_rarray(prob.u0), p = Reactant.to_rarray(prob.p)
+            )
+            sol_r = solve(prob_r, Optimisers.Adam(0.1); maxiters = 300)
+            @test Array(sol_r.u) ≈ [1.0, 2.0, 3.0] atol = 1.0e-1
+
+            prob_l = OptimizationProblem(
+                OptimizationFunction{true, spec}(rosenbrock, AutoReactant()), copy(x0), p
+            )
+            @test solve(prob_l, LBFGS()).u ≈ [1.0, 1.0] atol = 1.0e-4
+        end
     end
 end

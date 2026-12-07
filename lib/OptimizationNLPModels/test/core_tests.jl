@@ -12,7 +12,7 @@ using Test
     ub = [4.0; 3.0]
     u0 = [0.0; 0.0]
     oprob = OptimizationBase.OptimizationProblem(
-        f, u0, lb = lb, ub = ub, sense = OptimizationBase.MinSense
+        f, u0; lb, ub, sense = OptimizationBase.MinSense
     )
 
     nlpmo = NLPModelsTest.HS5()
@@ -55,7 +55,7 @@ using Test
         hs10, OptimizationBase.AutoForwardDiff(); cons = hs10_cons
     )
     oprob = OptimizationBase.OptimizationProblem(
-        f, u0, lcons = lcons, ucons = ucons, sense = OptimizationBase.MinSense
+        f, u0; lcons, ucons, sense = OptimizationBase.MinSense
     )
 
     nlpmo = NLPModelsTest.HS10()
@@ -83,8 +83,8 @@ using Test
         hs13, OptimizationBase.AutoForwardDiff(); cons = hs13_cons
     )
     oprob = OptimizationBase.OptimizationProblem(
-        f, u0, lb = lb, ub = ub, lcons = lcons,
-        ucons = ucons, sense = OptimizationBase.MinSense
+        f, u0; lb, ub, lcons,
+        ucons, sense = OptimizationBase.MinSense
     )
 
     nlpmo = NLPModelsTest.HS13()
@@ -115,7 +115,7 @@ using Test
         hs14, OptimizationBase.AutoForwardDiff(); cons = hs14_cons
     )
     oprob = OptimizationBase.OptimizationProblem(
-        f, u0, lcons = lcons, ucons = ucons, sense = OptimizationBase.MinSense
+        f, u0; lcons, ucons, sense = OptimizationBase.MinSense
     )
 
     nlpmo = NLPModelsTest.HS14()
@@ -154,12 +154,12 @@ end
     )
     dense_ad = DifferentiationInterface.SecondOrder(ADTypes.AutoForwardDiff(), ADTypes.AutoForwardDiff())
 
-    f = OptimizationBase.OptimizationFunction(obj, sparse_ad; cons = cons)
+    f = OptimizationBase.OptimizationFunction(obj, sparse_ad; cons)
     inst = OptimizationBase.instantiate_function(
         f, x0, sparse_ad, nothing, 2; lag_h = true, cons_j = true
     )
 
-    fd = OptimizationBase.OptimizationFunction(obj, dense_ad; cons = cons)
+    fd = OptimizationBase.OptimizationFunction(obj, dense_ad; cons)
     inst_dense = OptimizationBase.instantiate_function(
         fd, x0, dense_ad, nothing, 2; lag_h = true
     )
@@ -189,7 +189,7 @@ end
     # 3. Adaptor end-to-end: declared structure + coord values agree with the
     # dense reference entry-wise.
     meta = NLPModels.NLPModelMeta(
-        3; ncon = 2, x0 = x0, y0 = zeros(2),
+        3; ncon = 2, x0, y0 = zeros(2),
         lcon = [1.0, 0.5], ucon = [1.0, Inf],
         nnzj = nnz(inst.cons_jac_prototype), nnzh = length(rows), minimize = true
     )
@@ -207,5 +207,59 @@ end
     NLPModels.hess_coord!(nlp, x0, λ, vals; obj_weight = σ)
     for k in eachindex(vals)
         @test vals[k] ≈ Href[srows[k], scols[k]] atol = 1.0e-10
+    end
+end
+
+@testset "jtprod!/jprod! fall back to cons_j without a matrix-free product" begin
+    using SparseArrays
+    import ADTypes
+    import ForwardDiff
+
+    obj(x, p) = sum(abs2, x)
+    cons(res, x, p) = (res .= [x[1]^2 + x[2], x[2] * x[3]])
+    x0 = [0.4, -0.7, 1.3]
+    v = [1.3, -2.1]
+    w = [0.5, 0.25, -1.0]
+    Jref = ForwardDiff.jacobian(x -> (r = similar(x, 2); cons(r, x, nothing); r), x0)
+    meta = NLPModels.NLPModelMeta(
+        3; ncon = 2, x0 = x0, y0 = zeros(2), lcon = zeros(2), ucon = zeros(2),
+        nnzj = 6, minimize = true
+    )
+    adaptor(inst) = OptimizationNLPModels.NLPModelsAdaptor(
+        (f = inst, p = nothing, lcons = zeros(2), ucons = zeros(2)), meta,
+        NLPModels.Counters()
+    )
+
+    @testset "$ad" for ad in (
+            ADTypes.AutoForwardDiff(), ADTypes.AutoSparse(ADTypes.AutoForwardDiff()),
+        )
+        f = OptimizationBase.OptimizationFunction(obj, ad; cons = cons)
+        # what `OptimizationCache` requests for a solver that only allows the products
+        inst = OptimizationBase.instantiate_function(
+            f, x0, ad, nothing, 2; cons_j = true,
+            cons_vjp = OptimizationBase._matrixfree_cons_vjp(f, ad),
+            cons_jvp = OptimizationBase._matrixfree_cons_jvp(f, ad)
+        )
+        @test inst.cons_vjp === nothing
+        nlp = adaptor(inst)
+        @test NLPModels.jtprod!(nlp, x0, v, zeros(3)) ≈ Jref' * v
+        @test NLPModels.jprod!(nlp, x0, w, zeros(2)) ≈ Jref * w
+    end
+
+    @testset "no cons_j" begin
+        f = OptimizationBase.OptimizationFunction(obj, ADTypes.AutoForwardDiff(); cons = cons)
+        inst = OptimizationBase.instantiate_function(f, x0, f.adtype, nothing, 2)
+        @test_throws ArgumentError NLPModels.jtprod!(adaptor(inst), x0, v, zeros(3))
+    end
+
+    @testset "no constraints" begin
+        f = OptimizationBase.OptimizationFunction(obj, ADTypes.AutoForwardDiff())
+        inst = OptimizationBase.instantiate_function(f, x0, f.adtype, nothing, 0; g = true)
+        meta0 = NLPModels.NLPModelMeta(3; x0 = x0, minimize = true)
+        nlp = OptimizationNLPModels.NLPModelsAdaptor(
+            (f = inst, p = nothing, lcons = nothing, ucons = nothing), meta0,
+            NLPModels.Counters()
+        )
+        @test NLPModels.jtprod!(nlp, x0, Float64[], fill(NaN, 3)) == zeros(3)
     end
 end

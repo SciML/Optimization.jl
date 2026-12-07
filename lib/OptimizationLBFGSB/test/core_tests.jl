@@ -57,7 +57,7 @@ import SciMLBase
         optf, initpars, (x0, y0), lcons = [-Inf], ucons = [0.5],
         lb = [-10.0, -10.0, -10.0, -10.0, -10.0], ub = [10.0, 10.0, 10.0, 10.0, 10.0]
     )
-    opt1 = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 1000, callback = callback)
+    opt1 = solve(prob, OptimizationLBFGSB.LBFGSB(); maxiters = 1000, callback)
     @test opt1.objective < l0
 
     # Test for issue #1094: LBFGSB should return Failure when encountering Inf/NaN
@@ -94,5 +94,16 @@ import SciMLBase
         # The minimum should be negative (somewhere between -0.1 and 0)
         @test res_safe.u[1] < 0.0
         @test res_safe.u[1] > -0.5
+    end
+
+    # Regression: unconstrained LBFGSB path must not box `x` / dual-branch
+    # `iter_count`/`_loss` into Core.Box (dynamic dispatch on every eval).
+    @testset "no Core.Box in unconstrained LBFGSB __solve" begin
+        optf_box = OptimizationFunction(rosenbrock, OptimizationBase.AutoForwardDiff())
+        prob_box = OptimizationProblem(optf_box, zeros(2))
+        cache_box = init(prob_box, OptimizationLBFGSB.LBFGSB())
+        src = only(code_typed(SciMLBase.__solve, (typeof(cache_box),)))[1]
+        nboxes = count(t -> t === Core.Box, something(src.ssavaluetypes, []))
+        @test nboxes == 0
     end
 end
