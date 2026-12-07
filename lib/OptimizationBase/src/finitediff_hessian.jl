@@ -10,11 +10,14 @@
 # The value step selection is based on; extended for dual numbers.
 _fd_primal(v) = v
 
+# A copy of `x` with `δ` added to entry `i`.
 function _fd_shift(x, i, δ)
-    v = ArrayInterface.allowed_getindex(x, i) + δ
-    ArrayInterface.ismutable(x) || return Base.setindex(x, v, i)
+    if !ArrayInterface.ismutable(x)
+        step = [k == i ? δ : zero(δ) for k in 1:length(x)]
+        return x .+ ArrayInterface.restructure(x, step)
+    end
     y = copy(x)
-    ArrayInterface.allowed_setindex!(y, v, i)
+    ArrayInterface.allowed_setindex!(y, ArrayInterface.allowed_getindex(x, i) + δ, i)
     return y
 end
 
