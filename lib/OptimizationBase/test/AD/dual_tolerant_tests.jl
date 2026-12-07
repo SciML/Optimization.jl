@@ -402,6 +402,73 @@ end
     end
 end
 
+@testset "lag_h keeps the partials of a dual p" begin
+    objective(x, p) = p[1] * sum(abs2, x)
+    function constraint!(res::AbstractVector{T}, x::AbstractVector{T}, p) where {T}
+        res[1] = p[1]^2 * x[1]^2 * x[2]
+        return nothing
+    end
+    constraint(x, p) = [p[1]^2 * x[1]^2 * x[2]]
+    # L = σ p |x|² + λ p² x₁² x₂ at x = (1, 2), λ = 3, p = 5
+    dH(σ) = [120 + 2σ 60; 60 2σ]
+    so = OptimizationBase.DifferentiationInterface.SecondOrder(
+        ADTypes.AutoForwardDiff(), ADTypes.AutoForwardDiff()
+    )
+    @testset "$(nameof(typeof(ad))), $(eltype(x))" for ad in (ADTypes.AutoForwardDiff(), so),
+            x in ([1.0, 2.0], Float32[1, 2])
+
+        λ = eltype(x)[3]
+        instantiate(iip, p) = OptimizationBase.instantiate_function(
+            OptimizationFunction{iip}(objective, ad; cons = iip ? constraint! : constraint),
+            x, ad, p, 1; lag_h = true
+        )
+        # Preparing before differentiating creates the inner tags ahead of the outer one.
+        prepared_iip, prepared_oop = instantiate(true, eltype(x)[2]), instantiate(false, eltype(x)[2])
+        @testset "σ = $σ" for σ in eltype(x)[1, 0]
+            ∂H = ForwardDiff.derivative(5.0) do q
+                H = zeros(typeof(q), 2, 2)
+                prepared_iip.lag_h(H, x, σ, λ, [q])
+                H
+            end
+            @test ∂H ≈ dH(σ)
+            ∂h = ForwardDiff.derivative(5.0) do q
+                h = zeros(typeof(q), 3)
+                prepared_iip.lag_h(h, x, σ, λ, [q])
+                h
+            end
+            @test ∂h ≈ dH(σ)[[1, 2, 4]]
+            @test ForwardDiff.derivative(q -> prepared_oop.lag_h(x, σ, λ, [q]), 5.0) ≈ dH(σ)
+
+            # The dual `p` supplied at construction rather than at the call.
+            ∂H0 = ForwardDiff.derivative(5.0) do q
+                H = zeros(typeof(q), 2, 2)
+                instantiate(true, [q]).lag_h(H, x, σ, λ)
+                H
+            end
+            @test ∂H0 ≈ dH(σ)
+            @test ForwardDiff.derivative(q -> instantiate(false, [q]).lag_h(x, σ, λ), 5.0) ≈
+                dH(σ)
+        end
+    end
+end
+
+# Guards the dual-`p` promotion against disturbing Enzyme. Julia 1.10 is left out: this
+# backend pair raises `EnzymeNoShadowError` there, with or without the promotion.
+VERSION >= v"1.11" && @testset "lag_h with Enzyme forward over reverse" begin
+    so = OptimizationBase.DifferentiationInterface.SecondOrder(
+        ADTypes.AutoEnzyme(; mode = Enzyme.Forward),
+        ADTypes.AutoEnzyme(; mode = Enzyme.Reverse)
+    )
+    fi = OptimizationBase.instantiate_function(
+        OptimizationFunction(objp, so; cons = consp!), xt, so, p0, 1; lag_h = true
+    )
+    for p in (p0, p1), σ in (1.0, 0.0)
+        H = zeros(2, 2)
+        fi.lag_h(H, xt, σ, [0.5], p)
+        @test H ≈ ForwardDiff.hessian(x -> σ * objp(x, p) + 0.5 * consp(x, p)[1], xt)
+    end
+end
+
 @testset "Zero-weight Lagrangian skips the objective" begin
     objective(x, p) = log(x[1]) + x[2]^2
     ad = ADTypes.AutoForwardDiff()

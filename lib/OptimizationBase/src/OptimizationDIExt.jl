@@ -155,6 +155,10 @@ end
         end
     end
 end
+# A dual `p` (differentiating `lag_h` with respect to the parameters) needs `θ` promoted to
+# the same dual type: the state-typed constraint buffer then holds the partials, and the inner
+# ForwardDiff tags are created over the outer one, which keeps their ordering valid. The
+# promotion is a no-op for other parameters and stays outside the differentiated function.
 @inline function _iip_lag_h_clos(
         lagrangian, cons_lagrangian, _lag_prep, soadtype, cons_h_weighted!, p,
         ::Type{Tx0}, ::Type{Tp0}, ::Type{Tσ0}, ::Type{Tλ0}
@@ -166,6 +170,7 @@ end
             _lag_prep = _lag_prep, soadtype = soadtype,
             cons_h_weighted! = cons_h_weighted!, packed_hessian = packed_hessian, p0 = p
         function _lag_h!(H::AbstractMatrix, θ, σ, λ, p = p0)
+            θ = SciMLBase.promote_u0(θ, p, nothing)
             return if σ == zero(eltype(θ))
                 # `cons_h_weighted!` differentiates constraints closed over the construction `p`.
                 if cons_h_weighted! !== nothing && _prep_valid(Tx0, θ) && p === p0
@@ -207,6 +212,7 @@ end
     return let lagrangian = lagrangian, cons_lagrangian = cons_lagrangian,
             _lag_prep = _lag_prep, soadtype = soadtype, p = p
         function _lag_h!(θ, σ, λ, p = p)
+            θ = SciMLBase.promote_u0(θ, p, nothing)
             return if σ == zero(eltype(θ))
                 hessian(cons_lagrangian, soadtype, θ, Constant(λ), Constant(p))
             elseif _prep_valid(Tx0, θ) && _prep_valid(Tσ0, σ) && _prep_valid(Tλ0, λ) &&
