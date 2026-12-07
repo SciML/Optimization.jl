@@ -5,6 +5,7 @@ version = "0.3.13"
 [deps]
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 PRIMA = "0a7d04aa-8ac2-47b3-b7a7-9dbd6ad661ed"
+PRIMA_jll = "eead6e0c-2d5b-5641-a95c-b722de96d551"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
 
@@ -24,6 +25,8 @@ ModelingToolkit = "11.32"
 OptimizationBase = "5.5.0"
 Pkg = "1"
 PRIMA = "0.2.0"
+# PRIMA.jl 0.2 calls the libprima 0.7.1 C API and segfaults with 0.7.2
+PRIMA_jll = "=0.7.1"
 Reexport = "1"
 ReverseDiff = "1"
 SafeTestsets = "0.1"
