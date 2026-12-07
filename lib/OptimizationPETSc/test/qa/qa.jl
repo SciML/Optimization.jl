@@ -14,7 +14,7 @@ include(normpath(joinpath(@__DIR__, "..", "..", "..", "..", "test", "qa", "rende
 run_qa(
     OptimizationPETSc;
     explicit_imports = true,
-    api_docs_kwargs = (; rendered_ignore = (:PETScTao, :TAOBNTR, :TAOBNLS, :TAOBQNLS)),
+    api_docs_kwargs = (; rendered_ignore = (:PETScTao, :TAOTRON, :TAOBNTR, :TAOBNLS, :TAOBQNLS)),
     ei_kwargs = (;
         all_qualified_accesses_are_public = (;
             ignore = (

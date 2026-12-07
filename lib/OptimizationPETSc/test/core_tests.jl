@@ -48,6 +48,8 @@ end
 
 @testset "traits" begin
     @test SciMLBase.requireshessian(TAOBNTR())
+    @test SciMLBase.requireshessian(TAOTRON())
+    @test TAOTRON().type == "tron"
     @test SciMLBase.requireshessian(PETScTao("tron"))
     @test !SciMLBase.requireshessian(TAOBQNLS())
     @test !SciMLBase.requireshessian(PETScTao("blmvm"))

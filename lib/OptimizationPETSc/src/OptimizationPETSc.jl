@@ -10,7 +10,7 @@ using SparseArrays: AbstractSparseMatrix, SparseMatrixCSC, findnz, nnz, nonzeros
     rowvals, sparse
 using Libdl: Libdl
 
-export PETScTao, TAOBNTR, TAOBNLS, TAOBQNLS
+export PETScTao, TAOTRON, TAOBNTR, TAOBNLS, TAOBQNLS
 
 """
     PETScTao(type; options...)
@@ -67,6 +67,15 @@ struct PETScTao{O <: NamedTuple}
     end
 end
 PETScTao(type::AbstractString; options...) = PETScTao(type, NamedTuple(options))
+
+"""
+    TAOTRON(; options...)
+
+Trust-region Newton with gradient projection (TRON) for bound-constrained problems with
+an exact Hessian; the fastest of these types on large sparse problems. Same as
+`PETScTao("tron"; options...)`.
+"""
+TAOTRON(; options...) = PETScTao("tron"; options...)
 
 """
     TAOBNTR(; options...)

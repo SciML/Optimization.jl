@@ -27,6 +27,8 @@ Pkg.add("OptimizationPETSc")
     flag (`tao_view = nothing`). These options take precedence over the defaults and
     common arguments below; global PETSc options (command line, `PETSC_OPTIONS`,
     `PETSc.initialize(...; options)`) do not reach the solve.
+  - `TAOTRON(; options...)`: trust-region Newton with gradient projection, `PETScTao("tron"; options...)`.
+    A good first choice for bound-constrained problems with a sparse exact Hessian.
   - `TAOBNTR(; options...)`: bounded Newton trust region, `PETScTao("bntr"; options...)`.
   - `TAOBNLS(; options...)`: bounded Newton line search, `PETScTao("bnls"; options...)`.
   - `TAOBQNLS(; options...)`: bounded quasi-Newton (limited-memory BFGS) line search,
@@ -78,7 +80,7 @@ end
 n = 1000
 optf = OptimizationFunction(obstacle, AutoSparse(AutoForwardDiff()))
 prob = OptimizationProblem(optf, zeros(n), [10.0]; lb = fill(-0.5, n), ub = fill(Inf, n))
-sol = solve(prob, TAOBNTR())
+sol = solve(prob, TAOTRON())
 
 # Any PETSc option can be passed, here a Jacobi preconditioner and Tao's convergence report
 sol = solve(prob, TAOBNTR(; tao_bnk_pc_type = "jacobi", tao_converged_reason = nothing))
