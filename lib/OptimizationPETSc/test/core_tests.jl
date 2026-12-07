@@ -67,6 +67,7 @@ end
     @test_throws ArgumentError PETScTao("owlqn")
     @test_throws ArgumentError PETScTao("gpcg")
     @test_throws ArgumentError PETScTao("nm")  # leaks its gradient Vec in PETSc 3.25
+    @test_throws ArgumentError PETScTao("ntl")  # MatSolve on a NULL matrix after a failed line search
     @test_throws ArgumentError PETScTao("bntr", (; tao_type = "nls"))
     @test_throws ArgumentError PETScTao("nosuchtype")
 
@@ -91,7 +92,7 @@ end
 @testset "Rosenbrock, $(alg.type)" for alg in (
         TAOBNTR(), TAOBNLS(), PETScTao("bntl"), PETScTao("tron"), TAOBQNLS(),
         PETScTao("bqnktr"), PETScTao("bqnktl"), PETScTao("blmvm"), PETScTao("bncg"),
-        PETScTao("nls"), PETScTao("ntr"), PETScTao("ntl"), PETScTao("lmvm"), PETScTao("cg"),
+        PETScTao("nls"), PETScTao("ntr"), PETScTao("lmvm"), PETScTao("cg"),
     )
     sol = solve(rosenbrock_problem(), alg)
     @test SciMLBase.successful_retcode(sol)

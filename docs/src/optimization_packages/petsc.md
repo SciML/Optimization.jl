@@ -35,13 +35,13 @@ Pkg.add("OptimizationPETSc")
     which uses gradients only, `PETScTao("bqnls"; options...)`.
 
 The supported types are the bounded `bntr`, `bnls`, `bntl`, `tron`, `bqnls`, `bqnktr`,
-`bqnktl`, `blmvm`, `bncg` and the unconstrained `nls`, `ntr`, `ntl`, `lmvm`, `cg`. Box
+`bqnktl`, `blmvm`, `bncg` and the unconstrained `nls`, `ntr`, `lmvm`, `cg`. Box
 constraints (`lb`, `ub`) need a bounded type; the unconstrained types would ignore them,
 so passing bounds to one is an error. General constraints are not supported. An Inf or NaN
 objective at `u0` raises a `PetscError`; at later trial points the outcome depends on the
 type.
 
-The types that need the Hessian (`bntr`, `bnls`, `bntl`, `tron`, `nls`, `ntr`, `ntl`)
+The types that need the Hessian (`bntr`, `bnls`, `bntl`, `tron`, `nls`, `ntr`)
 take it from the `OptimizationFunction`. Use an `AutoSparse(...)` AD
 backend, or pass `hess` with a sparse `hess_prototype`, so PETSc receives the sparsity
 pattern; otherwise the Hessian is stored dense.

@@ -17,7 +17,7 @@ export PETScTao, TAOTRON, TAOBNTR, TAOBNLS, TAOBQNLS
 
 The PETSc [Tao](https://petsc.org/release/manual/tao/) solver `type`: one of the bounded
 types `"bntr"`, `"bnls"`, `"bntl"`, `"tron"`, `"bqnls"`, `"bqnktr"`, `"bqnktl"`,
-`"blmvm"`, `"bncg"`, or the unconstrained types `"nls"`, `"ntr"`, `"ntl"`, `"lmvm"`,
+`"blmvm"`, `"bncg"`, or the unconstrained types `"nls"`, `"ntr"`, `"lmvm"`,
 `"cg"`. Box constraints (`lb`, `ub`) need a bounded type;
 general constraints are not supported. The problem runs serially in Float64.
 
@@ -106,10 +106,11 @@ const BOUNDED_TYPES = ("bntr", "bnls", "bntl", "tron", "bqnls", "bqnktr", "bqnkt
 # Left out: types that minimize something other than the objective (owlqn and bmrm add a
 # regularizer; gpcg and bqpip minimize the quadratic model from one Hessian), need
 # constraints, residuals or a shell, fail on nonquadratic problems (bqnkls in PETSc 3.25),
-# or drop the gradient Vec without destroying it (nm in PETSc 3.25)
-const SUPPORTED_TYPES = (BOUNDED_TYPES..., "nls", "ntr", "ntl", "lmvm", "cg")
+# drop the gradient Vec without destroying it (nm in PETSc 3.25), or can segfault in
+# MatSolve after a failed line search (ntl in PETSc 3.25 and 3.26)
+const SUPPORTED_TYPES = (BOUNDED_TYPES..., "nls", "ntr", "lmvm", "cg")
 # Tao types that call the Hessian callback
-const HESSIAN_TYPES = ("nls", "ntr", "ntl", "bnls", "bntr", "bntl", "tron")
+const HESSIAN_TYPES = ("nls", "ntr", "bnls", "bntr", "bntl", "tron")
 # BNK sets an lmvm PC, which never looks at the Hessian. The other Newton types fall back
 # to PETSc's default PC, which already factors it.
 const ICC_TYPES = ("bnls", "bntr", "bntl")
