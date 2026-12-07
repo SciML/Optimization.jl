@@ -13,6 +13,7 @@
 #      the prep-free fallback instead of erroring on the prep built at the construction types.
 
 using OptimizationBase, Test, ForwardDiff, FiniteDiff
+using LinearAlgebra: Symmetric, isposdef
 using ADTypes, Enzyme
 import SciMLBase
 using OptimizationBase: _prep_valid
@@ -181,4 +182,127 @@ end
     @test J ≈ vec(consjac(xt, p0)) rtol = 1.0e-6
     optprob.cons_j(J, xt, p1)                       # explicit different p
     @test J ≈ vec(consjac(xt, p1)) rtol = 1.0e-6
+end
+
+# `AutoFiniteDiff` objective Hessians (issue #1482). Expected values are the analytic
+# derivatives. `rtol = cbrt(eps(T))` is the accuracy of an optimally stepped one-sided second
+# difference, the stencil family that one-sided domains allow.
+
+# Calls the generated `hess` (when requested) and `fgh` at the construction parameters and at
+# `p2`, a different parameter type, and applies `check(H)` / `check_grad(y, G)` to the results.
+function check_fd_hessian(
+        check, f, x, p, p2; ad = AutoFiniteDiff(), check_grad = (y, G) -> nothing
+    )
+    for iip in (true, false), with_hess in (false, true)
+        fi = OptimizationBase.instantiate_function(
+            OptimizationFunction{iip}(f, ad), x, ad, p; h = with_hess, fgh = true
+        )
+        for args in ((), (p2,))
+            n = length(x)
+            if iip
+                G, H = similar(x), similar(x, n, n)
+                y = fi.fgh(G, H, x, args...)
+                if with_hess
+                    H2 = similar(x, n, n)
+                    fi.hess(H2, x, args...)
+                end
+            else
+                y, G, H = fi.fgh(x, args...)
+                if with_hess
+                    H2 = fi.hess(x, args...)
+                end
+            end
+            check(H)
+            check_grad(y, G)
+            with_hess && @test H2 == H
+        end
+    end
+    return
+end
+
+@testset "FiniteDiff objective Hessians" begin
+    rtol64, rtol32 = cbrt(eps(Float64)), cbrt(eps(Float32))
+    approx(Href, rtol) = H -> @test H ≈ Href rtol = rtol
+
+    @testset "mixed precision" begin
+        f(x, p) = p[1] * x[1]^2 + p[2] * x[1] * x[2]
+        check_fd_hessian(
+            approx([10 7; 7 0], rtol64), f, [1.0, 2.0], [5.0, 7.0], Float32[5, 7];
+            check_grad = (y, G) -> begin
+                @test y == 19
+                @test G ≈ [24, 7] rtol = 1.0e-6
+            end
+        )
+    end
+
+    @testset "truncation: quartic term" begin
+        f(x, p) = 1.0f0 + x[1]^2 + 1024.0f0 * x[1]^4
+        check_fd_hessian(approx(fill(2, 1, 1), rtol32), f, Float32[0], Float32[1], [1.0])
+    end
+
+    @testset "roundoff: large objective offset stays positive definite" begin
+        f(x, p) = 512.0f0 + sum(t -> t * t, x)
+        check = H -> begin
+            @test isposdef(Symmetric(H))
+            @test H ≈ [2 0; 0 2] rtol = rtol32
+        end
+        check_fd_hessian(check, f, Float32[0.5, 0.25], Float32[1], [1.0])
+    end
+
+    @testset "one-sided domain" begin
+        function f(x, p)
+            x[1] < 0 && throw(DomainError(x[1]))
+            return (x[1] - 1)^2 + (x[2] - 1)^2
+        end
+        check_fd_hessian(approx([2 0; 0 2], rtol64), f, zeros(2), [1.0], Float32[1])
+    end
+
+    @testset "narrow domain" begin
+        function f(x, p)
+            0 <= x[1] <= 1.0e-5 || throw(DomainError(x[1]))
+            return sum(abs2, x)
+        end
+        check_fd_hessian(approx([2 0; 0 2], rtol64), f, zeros(2), [1.0], Float32[1])
+    end
+
+    @testset "complex-step gradient" begin
+        f(x, p) = sum(t -> t * t, x)
+        check_fd_hessian(
+            approx([2 0; 0 2], rtol64), f, [1.0, 2.0], [1.0], Float32[1];
+            ad = AutoFiniteDiff(; fdtype = Val(:complex)),
+            check_grad = (y, G) -> @test(G ≈ [2, 4])
+        )
+    end
+
+    @testset "explicit step and direction" begin
+        x = [1.0, 2.0]
+        function f(z, p)
+            all(z .<= x) || throw(DomainError(z))
+            return sum(abs2, z)
+        end
+        # A backward difference with step 0.25 of `z^2` is `2z - 0.25`, and its second
+        # difference is exactly 2.
+        check_fd_hessian(
+            H -> @test(H == [2 0; 0 2]), f, x, [1.0], Float32[1];
+            ad = AutoFiniteDiff(dir = -1, relstep = 0.0, absstep = 0.25),
+            check_grad = (y, G) -> @test(G == [1.75, 3.75])
+        )
+    end
+
+    @testset "dual p through out-of-place fgh" begin
+        f(x, p) = p[1] * x[1]^2 + p[2] * x[1] * x[2]
+        x, p = [1.0, 2.0], [5.0, 7.0]
+        ad = AutoFiniteDiff()
+        for with_hess in (false, true)
+            fi = OptimizationBase.instantiate_function(
+                OptimizationFunction{false}(f, ad), x, ad, p; h = with_hess, fgh = true
+            )
+            J = ForwardDiff.jacobian(q -> vec(fi.fgh(x, q)[3]), p)
+            @test J ≈ [2 0; 0 1; 0 1; 0 0] rtol = rtol64
+            @test ForwardDiff.jacobian(q -> fi.fgh(x, q)[2], p) ≈ [2 2; 0 1] rtol = 1.0e-6
+            if with_hess
+                @test ForwardDiff.jacobian(q -> vec(fi.hess(x, q)), p) == J
+            end
+        end
+    end
 end
