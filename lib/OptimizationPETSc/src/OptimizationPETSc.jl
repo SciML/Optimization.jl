@@ -147,6 +147,8 @@ mutable struct TaoContext{C, U, H}
     lib::Ptr{Cvoid}
     u::U                  # iterate, in the type of u0
     g::U                  # gradient, in the type of u0
+    last_u::U             # iterate at the last monitor call, and Tao's objective there
+    last_f::Float64
     buf::Vector{Float64}  # staging between PETSc arrays and u/g
     hess::H               # Nothing or a HessianStorage
     livep::Bool           # pass cache.p to the derivative closures
@@ -335,8 +337,12 @@ function _monitor(tao::Ptr{Cvoid}, p::Ptr{Cvoid})
         x = Ref{Ptr{Cvoid}}(C_NULL)
         _check(ccall(_sym(ctx, :TaoGetSolution), _Err, (Ptr{Cvoid}, Ptr{Ptr{Cvoid}}), tao, x), :TaoGetSolution)
         u = copy(_read!(ctx, x[]))
-        state = OptimizationBase.OptimizationState(; iter = Int(it[]), u, objective = f[], p = ctx.cache.p)
-        halt = ctx.cache.callback(state, f[])
+        copyto!(ctx.last_u, u)
+        ctx.last_f = f[]
+        # Tao minimizes the negated objective under MaxSense; callbacks get the user's
+        obj = ctx.cache.sense === OptimizationBase.MaxSense ? -f[] : f[]
+        state = OptimizationBase.OptimizationState(; iter = Int(it[]), u, objective = obj, p = ctx.cache.p)
+        halt = ctx.cache.callback(state, obj)
         halt isa Bool || error(
             "The callback should return a boolean `halt` for whether to stop the optimization process."
         )
@@ -453,6 +459,9 @@ function _solve(cache)
     u0 = cache.reinit_cache.u0
     eltype(u0) == Float64 ||
         throw(ArgumentError("PETScTao needs a Float64 u0, got $(eltype(u0))"))
+    SciMLBase.isinplace(cache) || throw(
+        ArgumentError("PETScTao needs an in-place OptimizationFunction, got OptimizationFunction{false}")
+    )
     cache.f.grad === nothing && cache.f.fg === nothing && throw(
         ArgumentError("PETScTao needs a gradient: give an AD backend, `grad` or `fg`")
     )
@@ -478,7 +487,8 @@ function _solve(cache)
     tao = x = gvec = xl = xu = Hmat = opts = nothing
     try
         ctx = TaoContext(
-            cache, lib, copyto!(similar(u0), u0), similar(u0), zeros(n), hs,
+            cache, lib, copyto!(similar(u0), u0), similar(u0), fill!(similar(u0), NaN), NaN,
+            zeros(n), hs,
             _accepts_live_p(cache), 0, 0, 0, time(),
             maxtime === nothing ? Inf : Float64(maxtime), false, nothing,
         )
@@ -552,7 +562,14 @@ function _solve(cache)
         reason = LibPETSc.TaoGetConvergedReason(pl, tao)
         iters = Int(LibPETSc.TaoGetIterationNumber(pl, tao))
         u = copyto!(similar(u0), PETSc.with_local_array!(copy, x; write = false))
-        objective = first(cache.f(u, cache.p))
+        # Some types move x after their last monitor call (bnk's BNCG steps, failed blmvm
+        # and bncg line searches); only then is the objective evaluated again
+        objective = if isequal(u, ctx.last_u)
+            ctx.last_f
+        else
+            ctx.fevals += 1
+            first(cache.f(u, cache.p))
+        end
         stats = OptimizationBase.OptimizationStats(;
             iterations = iters, time = time() - ctx.t0, fevals = ctx.fevals,
             gevals = ctx.gevals, hevals = ctx.hevals,

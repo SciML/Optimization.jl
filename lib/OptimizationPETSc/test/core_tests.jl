@@ -83,6 +83,9 @@ end
     nohess = OptimizationFunction((x, p) -> sum(abs2, x); grad = (g, x, p) -> (g .= 2 .* x))
     @test_throws ArgumentError solve(OptimizationProblem(nohess, [1.0]), TAOBNTR())
     @test SciMLBase.successful_retcode(solve(OptimizationProblem(nohess, [1.0]), TAOBQNLS()))
+    # The derivatives are evaluated in place
+    oop = OptimizationFunction{false}((x, p) -> (x[1] - p)^2 / 2, AutoForwardDiff())
+    @test_throws ArgumentError solve(OptimizationProblem(oop, [0.0], 1.0), TAOBQNLS())
 end
 
 @testset "Rosenbrock, $(alg.type)" for alg in (
@@ -94,6 +97,7 @@ end
     @test SciMLBase.successful_retcode(sol)
     @test sol.u ≈ [1.0, 1.0] atol = 1.0e-6
     @test sol.objective ≈ 0 atol = 1.0e-10
+    @test sol.objective == rosenbrock(sol.u, [1.0, 100.0])
     @test sol.stats.fevals > 0 && sol.stats.gevals > 0
     @test (sol.stats.hevals > 0) == SciMLBase.requireshessian(alg)
 
@@ -119,6 +123,14 @@ end
         @test sol.u ≈ [1.0, 1.0] atol = 1.0e-6
         @test sol.objective ≈ 5
     end
+
+    # Callbacks see the user's objective, not the negated one Tao minimizes
+    objectives, losses = Float64[], Float64[]
+    cb = (s, l) -> (push!(objectives, s.objective); push!(losses, l); false)
+    sol = solve(prob, TAOBQNLS(); callback = cb)
+    @test objectives == losses
+    @test first(losses) ≈ 5 - rosenbrock([-1.2, 1.0], [1.0, 100.0])
+    @test last(losses) ≈ sol.objective ≈ 5
 end
 
 @testset "sparse obstacle problem, $(alg.type)" for alg in (
@@ -253,6 +265,16 @@ end
 
     @test_throws ErrorException solve(rosenbrock_problem(), TAOBNTR(); callback = (s, l) -> 1)
 
+    # A callback may release what the objective needs and stop: the objective is not
+    # evaluated again after the solve
+    closed = Ref(false)
+    closing = OptimizationFunction(
+        (x, p) -> closed[] ? error("closed") : sum(abs2, x); grad = (g, x, p) -> (g .= 2 .* x)
+    )
+    sol = solve(OptimizationProblem(closing, [1.0]), TAOBQNLS(); callback = (s, l) -> (closed[] = true))
+    @test sol.retcode == ReturnCode.Terminated
+    @test sol.objective == 1.0
+
     # Cancelling PETSc's monitors through options leaves callback and maxtime working
     for cancel in (:tao_monitor_cancel, :tao_cancelmonitors)
         alg = TAOBNTR(; (cancel => nothing,)...)
@@ -273,6 +295,12 @@ end
     sol = solve(rosenbrock_problem(), TAOBNTR())
     @test SciMLBase.successful_retcode(sol)
     @test sol.stats.iterations > 3
+
+    # BNCG steps move x after the last monitor call; the objective is still the one at sol.u
+    sq = OptimizationFunction((x, p) -> sum(abs2, x .- 1), AutoForwardDiff())
+    sol = solve(OptimizationProblem(sq, [3.0, -7.0]), TAOBNLS(; tao_bnk_max_cg_its = 50))
+    @test SciMLBase.successful_retcode(sol)
+    @test sol.objective == sum(abs2, sol.u .- 1)
 end
 
 @testset "errors" begin
