@@ -184,6 +184,24 @@ MathOptInterface.supports(::AffineStartMock, ::MathOptInterface.NLPBlock) = fals
         @test getdual(before) == saved
     end
 
+    @testset "Objective constant stays out of the solver" begin
+        # An additive constant would change relative tolerances such as the MIP
+        # gap, so it is only added to the reported objective.
+        model = solve(prob, new_mock()).original
+        @test MOI.get(model, MOI.ObjectiveFunction{AF}()).constant == 0.0
+        shifted = OptimizationProblem(
+            OptimizationFunction(
+                (x, p) -> -x[1] - 2x[2] + 1.0e8, AutoSymbolics();
+                cons = (out, x, p) -> (out[1] = x[1] + x[2])
+            ),
+            [0.0, 0.0]; lb = [0.0, 0.0], ub = [1.0, 1.0], int = [true, true],
+            lcons = [-Inf], ucons = [1.0]
+        )
+        sol = solve(shifted, HiGHS.Optimizer())
+        @test sol.u ≈ [0.0, 1.0] atol = 1.0e-7
+        @test sol.objective == 1.0e8 - 2
+    end
+
     @testset "Unavailable duals" begin
         mip = OptimizationProblem(
             OptimizationFunction((x, p) -> x[1], AutoSymbolics()), [0.0];
@@ -261,6 +279,8 @@ MathOptInterface.supports(::AffineStartMock, ::MathOptInterface.NLPBlock) = fals
         cache = init(prob, new_mock())
         @test_throws ArgumentError OptimizationBase.reinit!(cache; u0 = [1.0])
         @test length(cache.u0) == 3
+        # A non-tuple start reaches the validator instead of the typed cache field.
+        @test_throws ArgumentError init(prob, new_mock(); dual_values = [1.0])
         # Check only attributes that this HiGHS version explicitly rejects.
         h = HiGHS.Optimizer()
         for (CI, kwargs) in (

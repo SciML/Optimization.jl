@@ -39,6 +39,8 @@ function MOIOptimizationCache(prob::OptimizationProblem, opt; dual_values = noth
         expr, cons_expr = process_system_exprs(prob, f)
         f = remake(f; expr, cons_expr)
     end
+    num_cons = f.cons_expr === nothing ? 0 : length(f.cons_expr)
+    _validate_dual_values(dual_values, num_cons, length(prob.u0))
     cache = MOIOptimizationCache(
         f,
         reinit_cache,
@@ -53,7 +55,6 @@ function MOIOptimizationCache(prob::OptimizationProblem, opt; dual_values = noth
         Ref{Union{Nothing, NamedTuple}}(deepcopy(dual_values)),
         nothing
     )
-    _validate_dual_values(dual_values, _num_cons(cache), length(prob.u0))
     return cache
 end
 
@@ -307,14 +308,15 @@ function _solve_moi(cache::MOIOptimizationCache)
         end
     end
     func = MOI.Utilities.map_indices(i -> Theta[i.value], func)
-    func = MOI.Utilities.operate(+, Float64, func, c)
+    # The constant stays out of the solver objective: it would change relative
+    # tolerances such as the MIP gap. It is added back to the reported objective.
     MOI.set(opt_setup, MOI.ObjectiveFunction{typeof(func)}(), func)
 
     MOI.optimize!(opt_setup)
     has_primal, has_dual = _result_points(opt_setup)
     if has_primal
         minimizer = MOI.get(opt_setup, MOI.VariablePrimal(), Theta)
-        minimum = MOI.get(opt_setup, MOI.ObjectiveValue())
+        minimum = MOI.get(opt_setup, MOI.ObjectiveValue()) + c
     else
         minimizer = fill(NaN, length(Theta))
         minimum = NaN
