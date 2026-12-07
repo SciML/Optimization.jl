@@ -40,7 +40,8 @@ function _fd_quotient(f, x, p, f0, i, j, hi, hj, ε)
     return quotient, 4 * ε * magnitude / abs(_fd_primal(δi * δj))
 end
 
-# One Hessian entry with automatically selected steps. `hi` and `hj` are the smallest steps.
+# One Hessian entry with automatically selected steps. `hi` and `hj` are the smallest steps,
+# and no step exceeds `8hmax`.
 function _fd_adaptive_entry(f, x, p, f0, i, j, hi, hj, hmax, ε)
     tol = cbrt(ε)
     # Accepted absolute error for an estimate `d` whose roundoff bound is `r`.
@@ -59,14 +60,18 @@ function _fd_adaptive_entry(f, x, p, f0, i, j, hi, hj, hmax, ε)
     isfinite(_fd_primal(d)) || return d
 
     # Truncation check on the steps `scale / 2, scale, 2scale, ...`. Column `c` of the
-    # extrapolation table has error `O(h^c)`; an entry is trusted as far as it agrees with the
-    # entry of the same column at the previous step, plus its roundoff bound.
+    # extrapolation table has error `O(h^c)`, so doubling the step changes an entry by
+    # `1 - 2^-c` of its truncation error. The error estimate of an entry is the truncation
+    # error implied by that change plus its roundoff bound.
+    truncation(change, c) = abs(_fd_primal(change)) * 2^c / (2^c - 1)
     d0, r0 = _fd_quotient(f, x, p, f0, i, j, scale / 2 * hi, scale / 2 * hj, ε)
     isfinite(_fd_primal(d0)) || return d
     previous = ((d0, r0),)
-    best, besterr = d, abs(_fd_primal(d - d0)) + r
+    best, besterr = d, truncation(d - d0, 1) + r
     for level in 1:6
         if level > 1
+            # Keep every step within `8hmax`, so samples stay near `x`.
+            scale * 2^(level - 1) <= 8 * maxscale || break
             d, r = _fd_quotient(
                 f, x, p, f0, i, j, scale * 2^(level - 1) * hi, scale * 2^(level - 1) * hj, ε
             )
@@ -82,7 +87,7 @@ function _fd_adaptive_entry(f, x, p, f0, i, j, hi, hj, hmax, ε)
         levelerr = oftype(besterr, Inf)
         for c in 1:min(length(column), length(previous))
             value, roundoff = column[c]
-            err = abs(_fd_primal(value - previous[c][1])) + roundoff
+            err = truncation(value - previous[c][1], c) + roundoff
             levelerr = min(levelerr, err)
             if err < besterr
                 best, besterr = value, oftype(besterr, err)
@@ -129,5 +134,5 @@ function _fd_hessian(f, adtype::ADTypes.AutoFiniteDiff, x, p, f0 = f(x, p))
     ArrayInterface.ismutable(x) && return _fd_hessian!(H, f, adtype, x, p, f0)
     # Immutable (static) arrays: fill a mutable matrix and return the immutable matrix type.
     buffer = _fd_hessian!(Matrix(H), f, adtype, x, p, f0)
-    return ArrayInterface.restructure(x * x' .* zero(T), buffer)
+    return ArrayInterface.restructure(vec(x) * vec(x)' .* zero(T), buffer)
 end
