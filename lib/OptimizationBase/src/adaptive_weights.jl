@@ -9,9 +9,9 @@ end
 
 (o::WeightedSumObjective)(u, p) = dot(o.weights, o.mof.f(u, p))
 
-_jac_buffer(u::Number, n) = Matrix{typeof(u)}(undef, n, 1)
-_jac_buffer(u::AbstractVector, n) = similar(u, n, length(u))
-function _jac_buffer(u, n)
+_objective_jac_buffer(u::Number, n) = Matrix{typeof(u)}(undef, n, 1)
+_objective_jac_buffer(u::AbstractVector, n) = similar(u, n, length(u))
+function _objective_jac_buffer(u, n)
     throw(
         ArgumentError(
             "cannot build a per-objective Jacobian buffer for decision variables " *
@@ -20,7 +20,7 @@ function _jac_buffer(u, n)
     )
 end
 
-function _jac_buffer_fits(J, u, n)
+function _objective_jac_buffer_fits(J, u, n)
     J isa AbstractMatrix || return false
     return eltype(J) === eltype(u) && size(J) == (n, length(u))
 end
@@ -32,8 +32,8 @@ function _weighted_grad(mof, w, ::Val{true})
     cache = Ref{Any}(nothing)
     return function (G, u, p)
         J = cache[]
-        if !_jac_buffer_fits(J, u, length(w))
-            J = _jac_buffer(u, length(w))
+        if !_objective_jac_buffer_fits(J, u, length(w))
+            J = _objective_jac_buffer(u, length(w))
             cache[] = J
         end
         mof.jac(J, u, p)
@@ -223,7 +223,7 @@ _meanabs(g) = sum(abs, g) / length(g)
 function _objective_jacobian(objectives, jac, iip_jac, adtype, u, p, nobj)
     if jac !== nothing
         if iip_jac
-            J = _jac_buffer(u, nobj)
+            J = _objective_jac_buffer(u, nobj)
             jac(J, u, p)
             return J
         else
