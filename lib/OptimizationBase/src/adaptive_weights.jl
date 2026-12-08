@@ -296,6 +296,7 @@ function GradientScale(
                 "`MultiObjectiveOptimizationFunction` or scalarize with a non-`NoAD` `adtype`."
         )
     )
+    inertia, epsilon = promote(inertia, epsilon)
     return GradientScale(
         ctx.objectives, ctx.jac, ctx.iip_jac, ctx.adtype, ctx.weights,
         _check_update_period(every), inertia, epsilon,
@@ -403,6 +404,7 @@ end
 
 function SoftAdapt(prob; every = 1, α = 0.1, epsilon = 1.0e-8)
     ctx = _adaptive_context(prob)
+    α, epsilon = promote(α, epsilon)
     return SoftAdapt(
         ctx.objectives, ctx.weights, _check_update_period(every), α, epsilon,
         nothing, -1, -1
@@ -459,6 +461,7 @@ function ReLoBRaLo(
     )
     temperature > 0 || throw(ArgumentError("`temperature` must be positive."))
     ctx = _adaptive_context(prob)
+    α, β, temperature, epsilon = promote(α, β, temperature, epsilon)
     return ReLoBRaLo(
         ctx.objectives, ctx.weights, _check_update_period(every), α, β,
         temperature, epsilon, rng, nothing, nothing, nothing, -1, -1

@@ -135,6 +135,34 @@ adaptive_state(prob, iter, z) = OptimizationBase.OptimizationState(
     end
 end
 
+@testset "Integer and mixed-precision settings" begin
+    prob = adaptive_test_problem()
+    callback = GradientScale(prob; inertia = 0)
+    callback(adaptive_state(prob, 1, 0.0), 0.0)
+    @test callback.weights ≈ [3.0, 1.0]
+
+    # w = 0.5 * [1, 1] + 0.5 * [3, 1]
+    prob = adaptive_test_problem()
+    callback = GradientScale(prob; inertia = 0.5f0)
+    callback(adaptive_state(prob, 1, 0.0), 0.0)
+    @test callback.weights ≈ [2.0, 1.0]
+
+    prob = adaptive_test_problem()
+    callback = SoftAdapt(prob; α = 1)
+    callback(adaptive_state(prob, 1, 0.0), 0.0)
+    callback(adaptive_state(prob, 2, 0.5), 0.0)
+    scores = [-0.75, 1.25]
+    @test callback.weights ≈ 2 .* exp.(scores) ./ sum(exp.(scores))
+
+    # α = 1, β = 0: the weights are the initial-loss balance at temperature 1.
+    prob = adaptive_test_problem()
+    callback = ReLoBRaLo(prob; α = 1, β = 0, temperature = 1, rng = Xoshiro(2))
+    callback(adaptive_state(prob, 1, 0.0), 0.0)
+    callback(adaptive_state(prob, 2, 0.5), 0.0)
+    scores = [0.25, 6.75] ./ [1.0, 3.0]
+    @test callback.weights ≈ 2 .* exp.(scores) ./ sum(exp.(scores))
+end
+
 @testset "Update guard" begin
     prob = adaptive_test_problem()
     callback = MiniMax(prob; η = 0.5)
