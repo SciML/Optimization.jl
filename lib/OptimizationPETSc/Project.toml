@@ -24,7 +24,7 @@ OptimizationBase = {path = "../OptimizationBase"}
 [compat]
 ForwardDiff = "1.0.1"
 Libdl = "1"
-MPI = "0.20"
+MPI = "0.20.5"
 OptimizationBase = "5.5.0"
 PETSc = "0.5.6"
 Pkg = "1"
