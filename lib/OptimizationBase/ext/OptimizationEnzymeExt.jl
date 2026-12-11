@@ -70,9 +70,10 @@ function cons_f2_oop(mode, x, dx, fcons, p, i)
 end
 
 # σ f(x, p) + Σᵢ λᵢ cᵢ(x, p), and Σᵢ λᵢ cᵢ(x, p) for σ = 0, where the objective is not
-# evaluated, as it may be undefined at x. The caller picks one before differentiating, so that
-# Enzyme sees one concrete return type: the objective's may differ from the constraints', for
-# example with a Float32 x and a Float64 p.
+# evaluated, as it may be undefined at x. Enzyme needs one concrete return type, and the
+# objective's may differ from the constraints', for example with a Float32 x and a Float64 p.
+# In place, the caller picks one function before differentiating; out of place, the return
+# type is fixed instead (see `lagrangian_oop`).
 # The objective and constraints may be any callable. The type parameters make Julia
 # specialize on them, so that Enzyme sees static calls.
 function lagrangian(x, _f::F, cons::C, p, λ, σ) where {F, C}
@@ -85,11 +86,13 @@ function lagrangian_cons(x, cons::C, p, λ) where {C}
     return lagrangian_constraints(λ, res)
 end
 
-function lagrangian_oop(x, _f::F, cons::C, p, λ, σ) where {F, C}
-    return σ * _f(x, p) + lagrangian_cons_oop(x, cons, p, λ)
+# Out of place, one closure for both branches, with its return type fixed to `T`: a closure
+# with only the constraint term, built from a vector the constraints return, trips Enzyme's
+# static activity analysis on Julia 1.13 (`EnzymeRuntimeActivityError` on the returned array).
+function lagrangian_oop(x, _f::F, cons::C, p, λ, σ, ::Type{T}) where {F, C, T}
+    value = convert(T, lagrangian_constraints(λ, cons(x, p)))
+    return iszero(σ) ? value : value + convert(T, σ * _f(x, p))
 end
-
-lagrangian_cons_oop(x, cons::C, p, λ) where {C} = lagrangian_constraints(λ, cons(x, p))
 
 # Keep the constraint contraction in Julia for nested Enzyme differentiation.
 function lagrangian_constraints(λ, res)
@@ -255,11 +258,17 @@ end
 
 function lagrangian_hessian_oop!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
     iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
-    if iszero(σ)
-        lag_cons = x -> lagrangian_cons_oop(x, cons, p, μ)
-        return lag_hessian!(θ, lag_cons, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
-    end
-    lag = x -> lagrangian_oop(x, f, cons, p, μ, σ)
+    T = promote_type(eltype(θ), eltype(μ), typeof(σ))
+    return lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, T, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    )
+end
+
+# `T` as a static parameter, so that the closure calls `lagrangian_oop` with a constant type.
+function lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, ::Type{T}, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    ) where {T}
+    lag = x -> lagrangian_oop(x, f, cons, p, μ, σ, T)
     return lag_hessian!(θ, lag, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
 end
 
