@@ -1538,6 +1538,62 @@ end
     end
 end
 
+@testset "Enzyme short gradient buffer DimensionMismatch" begin
+    rosen(x, p = nothing) = (1 - x[1])^2 + 100 * (x[2] - x[1]^2)^2
+    ad = AutoEnzyme()
+    optf = OptimizationBase.instantiate_function(
+        OptimizationFunction(rosen, ad), zeros(2), ad, nothing; g = true, fg = true
+    )
+    Gshort = zeros(1)
+    @test_throws DimensionMismatch optf.grad(Gshort, [0.5, 0.7])
+    @test_throws DimensionMismatch optf.fg(Gshort, [0.5, 0.7])
+
+    optf_oop = OptimizationBase.instantiate_function(
+        OptimizationFunction{false}(rosen, ad), zeros(2), ad, nothing; g = true
+    )
+    @test_throws DimensionMismatch optf_oop.grad(ones(50))
+end
+
+@testset "Enzyme derivative buffer size checks" begin
+    obj(x, p = nothing) = x[1]^2 + 3 * x[2]^2
+    con(res, x, p = nothing) = (res[1] = x[1]^2 + x[2]^2; nothing)
+    ad = AutoEnzyme()
+    θ = [0.5, 0.7]
+
+    optf = OptimizationBase.instantiate_function(
+        OptimizationFunction(obj, ad; cons = con), zeros(2), ad, nothing, 1;
+        h = true, cons_j = true, cons_vjp = true, cons_jvp = true, cons_h = true,
+        lag_h = true
+    )
+    long = ones(3)
+    @test_throws DimensionMismatch optf.hess(zeros(3, 3), long)
+    @test_throws DimensionMismatch optf.cons_j(zeros(1, 3), long)
+    @test_throws DimensionMismatch optf.cons_vjp(zeros(1), θ, ones(1))
+    @test_throws DimensionMismatch optf.cons_vjp(zeros(2), θ, Float64[])
+    @test_throws DimensionMismatch optf.cons_jvp(zeros(1), θ, ones(1))
+    @test_throws DimensionMismatch optf.cons_h([zeros(3, 3)], long)
+    @test_throws DimensionMismatch optf.lag_h(zeros(3, 3), long, 1.0, ones(1))
+
+    u0 = zeros(2)
+    optf_oop = OptimizationBase.instantiate_function(
+        OptimizationFunction{false}(obj, ad), u0, ad, nothing;
+        g = true, fg = true, h = true
+    )
+    push!(u0, 0.0)
+    @test optf_oop.grad(θ) ≈ [1.0, 4.2]
+    @test optf_oop.fg(θ)[2] ≈ [1.0, 4.2]
+    @test optf_oop.hess(θ) ≈ [2.0 0.0; 0.0 6.0]
+
+    # Constraint Hessians take a flat `θ` when `u0` is a matrix.
+    optf_mat = OptimizationBase.instantiate_function(
+        OptimizationFunction(obj, ad; cons = con), zeros(2, 1), ad, nothing, 1;
+        cons_h = true
+    )
+    H = [zeros(2, 2)]
+    optf_mat.cons_h(H, θ)
+    @test H[1] ≈ [2.0 0.0; 0.0 2.0]
+end
+
 @testset "Enzyme Hessian batch cap" begin
     n = 17
     x = collect(range(0.1, 1.7; length = n))
