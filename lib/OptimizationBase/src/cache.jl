@@ -31,6 +31,8 @@ public solver interface.
 - `structural_analysis`: whether to perform structural analysis of the objective.
 - `manifold`: manifold used for the optimization variables.
 - `verbose`: verbosity setting or solver-specific verbosity value.
+- `store_prob`: `Val(true)` stores `prob` in the cache, `Val(false)` (the default)
+  does not.
 - `kwargs...`: solver-specific options.
 
 # Fields
@@ -40,11 +42,12 @@ solver options, and progress state. Concrete solver caches may add fields, so
 solver implementations should expose their supported state through methods
 rather than requiring callers to access fields directly.
 
-`prob` is the `OptimizationProblem` the cache was built from, with the objective,
-constraints and parameters as given; it is `sol.cache.prob` on a solution. It is
-kept alive as long as the cache, `reinit!` does not update it (`cache.u0` and
-`cache.p` hold the current values), and it is `nothing` for a cache constructed
-without a problem.
+With `store_prob = Val(true)`, `cache.prob` (`sol.cache.prob` on a solution) is the
+`OptimizationProblem` the cache was built from, with the objective, constraints and
+parameters as given. The cache then keeps the problem alive, the cache type depends
+on the problem type, and `reinit!` does not update it (`cache.u0` and `cache.p` hold
+the current values). With the default `Val(false)`, `cache.prob` is `nothing` and the
+cache holds no reference to the problem.
 
 # Examples
 
@@ -55,7 +58,7 @@ sol = solve!(cache)
 """
 struct OptimizationCache{
         O, IIP, F <: SciMLBase.AbstractOptimizationFunction{IIP},
-        RC, LB, UB, LC, UC, S, P, C, M, V,
+        RC, LB, UB, LC, UC, S, P, C, M, V, PR,
     } <:
     SciMLBase.AbstractOptimizationCache
     opt::O
@@ -72,8 +75,7 @@ struct OptimizationCache{
     analysis_results::AnalysisResults
     solver_args::NamedTuple
     verbose::V
-    # `Any` keeps the cache type independent of the problem (see `despecialize`).
-    prob::Any
+    prob::PR
 end
 
 function OptimizationCache(
@@ -97,6 +99,7 @@ function OptimizationCache(
         structural_analysis = false,
         manifold = nothing,
         verbose = OptimizationVerbosity(),
+        store_prob::Union{Val{true}, Val{false}} = Val(false),
         kwargs...
     )
     prob_f, prob_p = despecialize(prob.f, prob.p)
@@ -173,9 +176,12 @@ function OptimizationCache(
         progress, despecialize_callback(prob.f, callback), manifold,
         AnalysisResults(obj_res, cons_res),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose, prob
+        processed_verbose, stored_prob(store_prob, prob)
     )
 end
+
+stored_prob(::Val{true}, prob) = prob
+stored_prob(::Val{false}, prob) = nothing
 
 function SciMLBase.__init(
         prob::SciMLBase.OptimizationProblem, opt;

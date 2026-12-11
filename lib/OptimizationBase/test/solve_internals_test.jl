@@ -382,18 +382,45 @@ end
 end
 
 # ============================================================
-# OptimizationCache retains the original OptimizationProblem (issue #1191)
+# `store_prob` keeps the original OptimizationProblem in the cache (issue #1191)
 # ============================================================
 
-@testset "cache retains the original problem" begin
+function cons_problem()
     objfun = (x, p) -> sum(abs2, x) + sum(p)
     consfun = (res, x, p) -> (res .= x[1]^2 + x[2]^2 - p[1])
     f = OptimizationFunction(objfun, SciMLBase.NoAD(); cons = consfun)
     p0 = [3.0, 5.0]
     prob = OptimizationProblem(f, [0.5, 0.5], p0; lcons = [0.0], ucons = [2.0])
+    return prob, objfun, consfun, p0
+end
 
-    cache = init(prob, MockSolverWithInitCons())
+@testset "cache does not store the problem by default" begin
+    prob, = cons_problem()
+    alg = MockSolverWithInitCons()
+
+    cache = init(prob, alg)
+    @test cache.prob === nothing
+    @test fieldtype(typeof(cache), :prob) === Nothing
+    @test !haskey(cache.solver_args, :store_prob)
+    @test solve!(cache).cache.prob === nothing
+    @test solve(prob, alg).cache.prob === nothing
+
+    cache_false = init(prob, alg; store_prob = Val(false))
+    @test cache_false.prob === nothing
+    @test typeof(cache_false) == typeof(cache)
+    @test !haskey(cache_false.solver_args, :store_prob)
+
+    @test_throws TypeError init(prob, alg; store_prob = true)
+end
+
+@testset "store_prob = Val(true) keeps the original problem" begin
+    prob, objfun, consfun, p0 = cons_problem()
+    alg = MockSolverWithInitCons()
+
+    cache = init(prob, alg; store_prob = Val(true))
     @test cache.prob === prob
+    @test fieldtype(typeof(cache), :prob) === typeof(prob)
+    @test !haskey(cache.solver_args, :store_prob)
 
     sol = solve!(cache)
     @test sol.cache.prob === prob
@@ -407,8 +434,13 @@ end
     @test sol.cache.prob.lcons == [0.0]
     @test sol.cache.prob.ucons == [2.0]
 
+    SciMLBase.reinit!(cache; p = [4.0, 6.0])
+    @test cache.p == [4.0, 6.0]
+    @test cache.prob.p === p0
+    @test p0 == [3.0, 5.0]
+
     # `solve` remakes the problem, so identity does not hold on this path.
-    sol2 = solve(prob, MockSolverWithInitCons())
+    sol2 = solve(prob, alg; store_prob = Val(true))
     @test sol2.cache.prob isa OptimizationProblem
     @test sol2.cache.prob.f.f === objfun
     @test sol2.cache.prob.f.cons === consfun
