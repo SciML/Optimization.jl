@@ -13,6 +13,7 @@ SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+FiniteDiff = "6a86dc24-6348-571c-b903-95158fe2bd41"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 ReverseDiff = "37e2e3b7-166d-5795-8a7a-e32c996b4267"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
@@ -29,6 +30,7 @@ SparseArrays = "1.6"
 Optim = "2"
 SciMLBase = "3"
 ForwardDiff = "1"
+FiniteDiff = "2.12"
 ModelingToolkit = "11.32"
 Random = "1.10"
 ReverseDiff = "1"
@@ -39,4 +41,4 @@ Zygote = "0.6, 0.7"
 OptimizationBase = {path = "../OptimizationBase"}
 
 [targets]
-test = ["SciMLTesting", "ForwardDiff", "ModelingToolkit", "Random", "ReverseDiff", "Test", "Zygote", "SafeTestsets", "Pkg"]
+test = ["SciMLTesting", "ForwardDiff", "FiniteDiff", "ModelingToolkit", "Random", "ReverseDiff", "Test", "Zygote", "SafeTestsets", "Pkg"]
