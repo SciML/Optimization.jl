@@ -5,8 +5,8 @@ import OptimizationBase.LinearAlgebra: I, mul!
 import DifferentiationInterface
 import DifferentiationInterface: prepare_gradient, prepare_hessian, prepare_hvp,
     prepare_jacobian, value_and_gradient!,
-    value_derivative_and_second_derivative!,
-    value_and_gradient, value_derivative_and_second_derivative,
+    value_gradient_and_hessian!,
+    value_and_gradient, value_gradient_and_hessian,
     gradient!, hessian!, hvp!, jacobian!, gradient, hessian,
     hvp, jacobian
 using ADTypes: ADTypes, AbstractADType
@@ -92,16 +92,20 @@ function _instantiate_function(
         fg! = nothing
     end
 
+    generate_fgh = fgh && f.fgh === nothing
+    if (h && f.hess === nothing) || generate_fgh
+        prep_hess = prepare_hessian(f.f, soadtype, x, Constant(p))
+    end
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
+    if f.hess === nothing && (h || generate_fgh)
+        hess_sparsity = prep_hess.coloring_result.A
+        hess_colors = prep_hess.coloring_result.color
+    end
     if f.hess === nothing && h == true
-        prep_hess = prepare_hessian(f.f, soadtype, x, Constant(p))
         function hess(res, θ)
             return hessian!(f.f, res, prep_hess, soadtype, θ, Constant(p))
         end
-        hess_sparsity = prep_hess.coloring_result.A
-        hess_colors = prep_hess.coloring_result.color
-
         if p !== SciMLBase.NullParameters() && p !== nothing
             function hess(res, θ, p)
                 return hessian!(f.f, res, prep_hess, soadtype, θ, Constant(p))
@@ -113,28 +117,12 @@ function _instantiate_function(
         hess = nothing
     end
 
-    if fgh == true && f.fgh === nothing
-        function fgh!(G, H, θ)
-            (
-                y,
-                _,
-                _,
-            ) = value_derivative_and_second_derivative!(
-                f.f, G, H, prep_hess, soadtype.dense_ad, θ, Constant(p)
+    if generate_fgh
+        function fgh!(G, H, θ, p = p)
+            y, _, _ = value_gradient_and_hessian!(
+                f.f, G, H, prep_hess, soadtype, θ, Constant(p)
             )
             return y
-        end
-        if p !== SciMLBase.NullParameters() && p !== nothing
-            function fgh!(G, H, θ, p)
-                (
-                    y,
-                    _,
-                    _,
-                ) = value_derivative_and_second_derivative!(
-                    f.f, G, H, prep_hess, soadtype.dense_ad, θ, Constant(p)
-                )
-                return y
-            end
         end
     elseif fgh == true
         fgh! = (G, H, θ, p = p) -> f.fgh(G, H, θ, p)
@@ -475,29 +463,13 @@ function _instantiate_function(
         fg! = nothing
     end
 
-    if fgh == true && f.fgh === nothing
-        function fgh!(θ)
-            (
-                y,
-                G,
-                H,
-            ) = value_derivative_and_second_derivative(
-                f.f, prep_hess, soadtype, θ, Constant(p)
-            )
-            return y, G, H
-        end
-
-        if p !== SciMLBase.NullParameters() && p !== nothing
-            function fgh!(θ, p)
-                (
-                    y,
-                    G,
-                    H,
-                ) = value_derivative_and_second_derivative(
-                    f.f, prep_hess, soadtype, θ, Constant(p)
-                )
-                return y, G, H
-            end
+    generate_fgh = fgh && f.fgh === nothing
+    if (h && f.hess === nothing) || generate_fgh
+        prep_hess = prepare_hessian(f.f, soadtype, x, Constant(p))
+    end
+    if generate_fgh
+        function fgh!(θ, p = p)
+            return value_gradient_and_hessian(f.f, prep_hess, soadtype, θ, Constant(p))
         end
     elseif fgh == true
         fgh! = (θ, p = p) -> f.fgh(θ, p)
@@ -507,14 +479,14 @@ function _instantiate_function(
 
     hess_sparsity = f.hess_prototype
     hess_colors = f.hess_colorvec
+    if f.hess === nothing && (h || generate_fgh)
+        hess_sparsity = prep_hess.coloring_result.A
+        hess_colors = prep_hess.coloring_result.color
+    end
     if h == true && f.hess === nothing
-        prep_hess = prepare_hessian(f.f, soadtype, x, Constant(p))
         function hess(θ)
             return hessian(f.f, prep_hess, soadtype, θ, Constant(p))
         end
-        hess_sparsity = prep_hess.coloring_result.A
-        hess_colors = prep_hess.coloring_result.color
-
         if p !== SciMLBase.NullParameters() && p !== nothing
             function hess(θ, p)
                 return hessian(f.f, prep_hess, soadtype, θ, Constant(p))
