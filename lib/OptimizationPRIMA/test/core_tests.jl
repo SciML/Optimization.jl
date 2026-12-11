@@ -79,3 +79,5 @@ import SciMLBase
     sol = OptimizationBase.solve(prob, COBYLA(), maxiters = 1000)
     @test 10 * sol.objective < l1
 end
+
+include("cache_tests.jl")

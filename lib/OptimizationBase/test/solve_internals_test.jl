@@ -175,10 +175,16 @@ end
 struct MockSolverWithInit end
 SciMLBase.has_init(::MockSolverWithInit) = true
 
+# Cache-based solver that accepts a constrained problem.
+struct MockSolverWithInitCons end
+SciMLBase.has_init(::MockSolverWithInitCons) = true
+OptimizationBase.allowsconstraints(::MockSolverWithInitCons) = true
+OptimizationBase.allowscallback(::MockSolverWithInitCons) = true
+
 # Use the default SciMLBase.__init to build an OptimizationCache; only __solve is needed.
 function OptimizationBase.__solve(
-        cache::OptimizationBase.OptimizationCache{MockSolverWithInit}
-    )
+        cache::OptimizationBase.OptimizationCache{O}
+    ) where {O <: Union{MockSolverWithInit, MockSolverWithInitCons}}
     stats = SciMLBase.OptimizationStats(; iterations = 1, time = 0.0, fevals = 1)
     u = cache.reinit_cache.u0
     return SciMLBase.build_solution(
@@ -389,4 +395,60 @@ end
     @test solve(prob, MockSolver(); wrap = Val(false)) isa SciMLBase.OptimizationSolution
     @test solve(OptimizationProblem(f, [1.0, 2.0]), MockSolver()) isa
         SciMLBase.OptimizationSolution
+end
+
+# ============================================================
+# OptimizationCache retains the original OptimizationProblem (issue #1191)
+# ============================================================
+
+@testset "cache retains the original problem" begin
+    objfun = (x, p) -> sum(abs2, x) + sum(p)
+    # Raw, un-instantiated constraint: takes p explicitly and is not p-baked.
+    consfun = (res, x, p) -> (res .= x[1]^2 + x[2]^2)
+    f = OptimizationFunction(objfun, SciMLBase.NoAD(); cons = consfun)
+    p0 = [3.0, 5.0]
+    prob = OptimizationProblem(f, [0.5, 0.5], p0; lcons = [0.0], ucons = [2.0])
+
+    # `init` does not remake the problem, so the cache holds it by identity.
+    cache = init(prob, MockSolverWithInitCons())
+    @test cache.prob === prob
+
+    sol = solve!(cache)
+    # The original problem is recoverable from the solution via the cache.
+    @test sol.cache.prob === prob
+    @test sol.cache.prob.p === p0
+    @test sol.cache.prob.f.f === objfun
+    # The original constraint is the raw user function, not the p-baked closure
+    # that the instantiated cache function carries.
+    @test sol.cache.prob.f.cons === consfun
+    @test sol.cache.f.cons !== consfun
+    @test sol.cache.prob.lcons == [0.0]
+    @test sol.cache.prob.ucons == [2.0]
+
+    # The end-to-end `solve` path remakes the problem, but the stored problem is
+    # still an OptimizationProblem carrying the original objective and parameters.
+    sol2 = solve(prob, MockSolverWithInitCons())
+    @test sol2.cache.prob isa OptimizationProblem
+    @test sol2.cache.prob.f.f === objfun
+    @test sol2.cache.prob.f.cons === consfun
+    @test sol2.cache.prob.p == p0
+
+    legacy_cache = OptimizationBase.OptimizationCache(
+        cache.opt, cache.f, cache.reinit_cache, cache.lb, cache.ub,
+        cache.lcons, cache.ucons, cache.sense, cache.progress, cache.callback,
+        cache.manifold, cache.analysis_results, cache.solver_args, cache.verbose
+    )
+    @test legacy_cache.prob === nothing
+    @test SciMLBase.successful_retcode(solve!(legacy_cache))
+
+    original_callback = (state, loss) -> error("superseded callback ran")
+    with_callback = SciMLBase.remake(prob; callback = original_callback)
+    unchanged = init(with_callback, MockSolverWithInitCons())
+    @test unchanged.prob === with_callback
+    active_callback = (state, loss) -> false
+    overridden = init(with_callback, MockSolverWithInitCons(); callback = active_callback)
+    @test overridden.callback === active_callback
+    @test overridden.prob.kwargs[:callback] === active_callback
+    @test overridden.prob.f === prob.f
+    @test overridden.prob.p === p0
 end
