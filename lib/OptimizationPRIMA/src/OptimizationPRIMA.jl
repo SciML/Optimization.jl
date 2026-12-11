@@ -99,7 +99,7 @@ function OptimizationBase.OptimizationCache(
         progress, callback, nothing,
         OptimizationBase.OptimizationBase.AnalysisResults(nothing, nothing),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose, OptimizationBase.stored_prob(store_prob, prob)
+        processed_verbose, store_prob isa Val{true} ? prob : nothing
     )
 end
 
