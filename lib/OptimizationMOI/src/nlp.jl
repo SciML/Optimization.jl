@@ -30,15 +30,20 @@ function Base.getproperty(evaluator::MOIOptimizationNLPEvaluator, x::Symbol)
     return getfield(evaluator, x)
 end
 
-struct MOIOptimizationNLPCache{E <: MOIOptimizationNLPEvaluator, O} <:
+struct MOIOptimizationNLPCache{E <: MOIOptimizationNLPEvaluator, O, R} <:
     SciMLBase.AbstractOptimizationCache
     evaluator::E
     opt::O
     solver_args::NamedTuple
+    dual_start::Ref{Union{Nothing, NamedTuple}}
+    dual_results::R
 end
 
 function Base.getproperty(cache::MOIOptimizationNLPCache{E}, name::Symbol) where {E}
-    if name in fieldnames(E)
+    # Constant-folded for the generic `reinit!`, which reads `cache.reinit_cache`.
+    if name === :reinit_cache
+        return getfield(getfield(cache, :evaluator), name)
+    elseif name in fieldnames(E)
         return getfield(cache.evaluator, name)
     elseif name in fieldnames(OptimizationBase.ReInitCache)
         return getfield(cache.evaluator.reinit_cache, name)
@@ -125,6 +130,7 @@ function MOIOptimizationNLPCache(
         opt;
         mtkize = false,
         callback = nothing,
+        dual_values = nothing,
         kwargs...
     )
     # `AutoSpecialize`/`AutoDespecialize`: hide the types of the functions (and of `p`)
@@ -230,8 +236,32 @@ function MOIOptimizationNLPCache(
         _cons_expr,
         sys !== nothing
     )
-    return MOIOptimizationNLPCache(evaluator, opt, NamedTuple(kwargs))
+    _validate_dual_values(dual_values, num_cons, length(prob.u0))
+    return MOIOptimizationNLPCache(
+        evaluator, opt, NamedTuple(kwargs),
+        Ref{Union{Nothing, NamedTuple}}(deepcopy(dual_values)), nothing
+    )
 end
+
+_num_cons(cache::MOIOptimizationNLPCache) = length(cache.evaluator.lcons)
+
+"""
+    get_dual(sol[, i])
+
+Return a snapshot of the dual solution of an OptimizationMOI solve as a named tuple
+with fields `constraints` (problem constraint multipliers in constraint order),
+`lower` and `upper` (variable-bound multipliers in variable order, zero for absent
+bounds), and `reduced_costs` (`lower + upper`). Unavailable values are `nothing`.
+`get_dual(sol, i)` returns the multiplier of the `i`th problem constraint.
+Multipliers follow MOI's sign convention. The snapshot stays valid when the cache
+or optimizer is reused.
+
+Pass the snapshot, or a named tuple with any of `constraints`, `lower`, and `upper`,
+as `dual_values` to `init`, `solve`, or `reinit!` to warm start the duals. This
+requires solver support; solver-specific options such as Ipopt's
+`warm_start_init_point = "yes"` must be supplied separately.
+"""
+function get_dual end
 
 function MOI.features_available(evaluator::MOIOptimizationNLPEvaluator)
     features = [:Grad, :Hess, :Jac, :JacVec]
@@ -534,6 +564,8 @@ end
 function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
     num_variables = length(evaluator.u0)
     θ = MOI.add_variables(opt_setup, num_variables)
+    lower = Vector{Any}(nothing, num_variables)
+    upper = Vector{Any}(nothing, num_variables)
     if evaluator.lb !== nothing
         eachindex(evaluator.lb) == Base.OneTo(num_variables) ||
             throw(ArgumentError("Expected `cache.lb` to be of the same length as the number of variables."))
@@ -545,10 +577,10 @@ function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
 
     for i in 1:num_variables
         if evaluator.lb !== nothing && evaluator.lb[i] > -Inf
-            MOI.add_constraint(opt_setup, θ[i], MOI.GreaterThan(Float64(evaluator.lb[i])))
+            lower[i] = MOI.add_constraint(opt_setup, θ[i], MOI.GreaterThan(Float64(evaluator.lb[i])))
         end
         if evaluator.ub !== nothing && evaluator.ub[i] < Inf
-            MOI.add_constraint(opt_setup, θ[i], MOI.LessThan(Float64(evaluator.ub[i])))
+            upper[i] = MOI.add_constraint(opt_setup, θ[i], MOI.LessThan(Float64(evaluator.ub[i])))
         end
         if evaluator.int !== nothing && evaluator.int[i]
             if evaluator.lb !== nothing && evaluator.lb[i] == 0 &&
@@ -568,7 +600,7 @@ function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
             MOI.set(opt_setup, MOI.VariablePrimalStart(), θ[i], evaluator.u0[i])
         end
     end
-    return θ
+    return θ, lower, upper
 end
 
 function _solve_moi(cache::MOIOptimizationNLPCache)
@@ -583,7 +615,7 @@ function _solve_moi(cache::MOIOptimizationNLPCache)
         cache.solver_args...
     )
 
-    θ = _add_moi_variables!(opt_setup, cache.evaluator)
+    θ, lower, upper = _add_moi_variables!(opt_setup, cache.evaluator)
     MOI.set(
         opt_setup,
         MOI.ObjectiveSense(),
@@ -604,21 +636,34 @@ function _solve_moi(cache::MOIOptimizationNLPCache)
         MOI.NLPBlock(),
         MOI.NLPBlockData(con_bounds, cache.evaluator, true)
     )
+    starts = cache.dual_start[]
+    _set_bound_dual_starts!(opt_setup, lower, upper, starts)
+    constraint_starts = starts === nothing ? nothing : get(starts, :constraints, nothing)
+    if constraint_starts !== nothing
+        MOI.supports(opt_setup, MOI.NLPBlockDualStart()) ||
+            throw(MOI.UnsupportedAttribute(MOI.NLPBlockDualStart()))
+        MOI.set(opt_setup, MOI.NLPBlockDualStart(), collect(constraint_starts))
+    end
 
     if cache.evaluator.callback !== nothing
         MOI.set(opt_setup, MOI.Silent(), true)
     end
 
     MOI.optimize!(opt_setup)
-    if MOI.get(opt_setup, MOI.ResultCount()) >= 1
+    has_primal, has_dual = _result_points(opt_setup)
+    if has_primal
         minimizer = MOI.get(opt_setup, MOI.VariablePrimal(), θ)
         minimum = MOI.get(opt_setup, MOI.ObjectiveValue())
-        opt_ret = __moi_status_to_ReturnCode(MOI.get(opt_setup, MOI.TerminationStatus()))
     else
         minimizer = fill(NaN, length(θ))
         minimum = NaN
-        opt_ret = SciMLBase.ReturnCode.Default
     end
+    opt_ret = __moi_status_to_ReturnCode(MOI.get(opt_setup, MOI.TerminationStatus()))
+    constraint_duals = has_dual ? _moi_result(opt_setup, MOI.NLPBlockDual()) : nothing
+    results = _dual_snapshot(
+        constraint_duals === nothing ? nothing : copy(constraint_duals),
+        _constraint_duals(opt_setup, lower, has_dual), _constraint_duals(opt_setup, upper, has_dual)
+    )
 
     # check if the solver supports BarrierIterations
     iterations = try
@@ -635,7 +680,9 @@ function _solve_moi(cache::MOIOptimizationNLPCache)
         iterations
     )
     return SciMLBase.build_solution(
-        cache,
+        MOIOptimizationNLPCache(
+            cache.evaluator, cache.opt, cache.solver_args, cache.dual_start, results
+        ),
         cache.opt,
         minimizer,
         minimum;

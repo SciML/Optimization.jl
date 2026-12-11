@@ -22,6 +22,8 @@ using OptimizationBase, MathOptInterface, SciMLBase, SymbolicIndexingInterface,
 
 const MOI = MathOptInterface
 
+export get_dual
+
 function SciMLBase.requiresgradient(
         opt::Union{
             MOI.AbstractOptimizer, MOI.OptimizerWithAttributes,
@@ -334,7 +336,13 @@ Ensures that a given expression is fully symbolic, e.g. no function calls.
 """
 symbolify!(e) = e
 function symbolify!(e::Expr)
-    if !(e.args[1] isa Symbol)
+    if e.head === :comparison
+        # `lower <= f <= upper`: only the operators are callables; the bounds
+        # are numeric operands and must keep their exact values.
+        for i in 2:2:length(e.args)
+            e.args[i] isa Symbol || (e.args[i] = Symbol(e.args[i]))
+        end
+    elseif !(e.args[1] isa Symbol)
         e.args[1] = Symbol(e.args[1])
     end
     symbolify!.(e.args)
@@ -604,6 +612,7 @@ function SciMLBase.__init(
         abstol::Union{Number, Nothing} = nothing,
         reltol::Union{Number, Nothing} = nothing,
         mtkize = false,
+        dual_values = nothing,
         kwargs...
     )
     cache = if MOI.supports(_create_new_optimizer(opt), MOI.NLPBlock())
@@ -615,10 +624,11 @@ function SciMLBase.__init(
             abstol,
             reltol,
             mtkize,
+            dual_values,
             kwargs...
         )
     else
-        MOIOptimizationCache(prob, opt; maxiters, maxtime, abstol, reltol, kwargs...)
+        MOIOptimizationCache(prob, opt; maxiters, maxtime, abstol, reltol, dual_values, kwargs...)
     end
     return cache
 end
