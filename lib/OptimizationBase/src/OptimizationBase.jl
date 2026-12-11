@@ -22,6 +22,7 @@ using SciMLLogging: SciMLLogging, @SciMLMessage, @verbosity_specifier,
 using ArrayInterface: ArrayInterface
 using SparseArrays: SparseArrays, SparseMatrixCSC, findnz, nonzeros
 using LinearAlgebra: LinearAlgebra, dot
+using Random: Random
 import SciMLBase: solve, init, solve!, __init, __solve,
     OptimizationProblem, OptimizationFunction,
     OptimizationSolution, OptimizationStats,
@@ -108,6 +109,7 @@ include("function.jl")
 include("utils.jl")
 include("state.jl")
 include("despecialize.jl")
+include("adaptive_weights.jl")
 
 export solve, OptimizationCache, DEFAULT_CALLBACK, DEFAULT_DATA
 export IncompatibleOptimizerError, OptimizerMissingError
@@ -124,6 +126,10 @@ export init, solve!, remake, ReturnCode, successful_retcode, NoAD
 export EnsembleProblem, EnsembleSerial, EnsembleThreads, EnsembleDistributed
 export AutoEnzyme, AutoFiniteDiff, AutoForwardDiff, AutoMooncake, AutoReactant,
     AutoReverseDiff, AutoSparse, AutoSymbolics, AutoTracker, AutoZygote
+# Weighted-sum scalarization of multi-objective problems and the adaptive-weight
+# rules that update the scalarization weights during a solve.
+export weighted_sum, AbstractAdaptiveWeightRule, GradientScale, MiniMax,
+    SoftAdapt, ReLoBRaLo
 
 include("precompilation.jl")
 
