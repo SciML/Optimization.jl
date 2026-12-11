@@ -28,6 +28,14 @@ function lagrangian_value(f, num_cons, θ, σ, λ, p)
     return iszero(σ) ? value : σ * f.f(θ, p) + value
 end
 
+# At σ = 0 with every λᵢ = 0 the Lagrangian is identically zero. Zygote would still
+# differentiate the constraints and multiply the zero adjoints by their derivatives, which gives
+# NaN where a derivative is infinite, such as that of √θ₂ at θ₂ = 0. Write zeros instead,
+# keeping the stored structure of a sparse output.
+all_weights_zero(σ, λ) = iszero(σ) && all(iszero, λ)
+zero_hessian!(H::SparseMatrixCSC) = (fill!(nonzeros(H), zero(eltype(H))); H)
+zero_hessian!(H::AbstractArray) = fill!(H, zero(eltype(H)))
+
 function make_lagrangian(f, num_cons)
     return let f = f, num_cons = num_cons
         (θ, σ, λ, p) -> lagrangian_value(f, num_cons, θ, σ, λ, p)
@@ -284,12 +292,14 @@ function _instantiate_function(
         lag_h! = let lagrangian = lagrangian, lag_extras = lag_extras,
                 soadtype = soadtype, p = p
             function _lag_h!(H::AbstractMatrix, θ, σ, λ, p = p)
+                all_weights_zero(σ, λ) && return zero_hessian!(H)
                 return hessian!(
                     lagrangian, H, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
+                all_weights_zero(σ, λ) && return zero_hessian!(h)
                 H = hessian(
                     lagrangian, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
@@ -616,12 +626,14 @@ function _instantiate_function(
                 soadtype = soadtype, p = p, prototype = lag_hess_prototype,
                 lag_rows = lag_rows, lag_cols = lag_cols
             function _lag_h!(H::AbstractMatrix, θ, σ, λ, p = p)
+                all_weights_zero(σ, λ) && return zero_hessian!(H)
                 return hessian!(
                     lagrangian, H, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
+                all_weights_zero(σ, λ) && return zero_hessian!(h)
                 H = similar(prototype, promote_type(eltype(θ), eltype(h)))
                 hessian!(
                     lagrangian, H, lag_extras, soadtype, θ,

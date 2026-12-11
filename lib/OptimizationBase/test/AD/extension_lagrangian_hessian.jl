@@ -129,6 +129,60 @@ function check_enzyme_oop(obj = objective)
     return nothing
 end
 
+# A Float32 state with a Float64 parameter: the objective returns Float64 and the constraints
+# Float32, at σ ≠ 0 and at σ = 0.
+mixed_objective(x, p) = p * sum(abs2, x)
+mixed_constraints!(res, x, p) = (res[1] = 2 * x[1]^2; nothing)
+mixed_constraints(x, p) = [2 * x[1]^2]
+
+function check_enzyme_mixed_precision()
+    x, p, λ = Float32[1, 2], 3.0, Float32[2]
+    expected = Dict(1.0f0 => Float32[14 0; 0 6], 0.0f0 => Float32[8 0; 0 0])
+    of = OptimizationFunction(mixed_objective, AutoEnzyme(); cons = mixed_constraints!)
+    fi = OptimizationBase.instantiate_function(of, copy(x), AutoEnzyme(), p, 1; lag_h = true)
+    of_oop = OptimizationFunction{false}(
+        mixed_objective, AutoEnzyme(); cons = mixed_constraints
+    )
+    fi_oop = OptimizationBase.instantiate_function(
+        of_oop, copy(x), AutoEnzyme(), p, 1; lag_h = true
+    )
+    @testset "σ = $σ" for σ in (1.0f0, 0.0f0)
+        H = fill(NaN32, 2, 2)
+        fi.lag_h(H, x, σ, λ)
+        @test H ≈ expected[σ]
+        h = fill(NaN32, 3)
+        fi.lag_h(h, x, σ, λ, p)
+        @test h ≈ [expected[σ][1, 1], expected[σ][2, 1], expected[σ][2, 2]]
+        @test fi_oop.lag_h(x, σ, λ) ≈ expected[σ]
+        @test fi_oop.lag_h(x, σ, λ, p) ≈ expected[σ]
+    end
+    return nothing
+end
+
+# At σ = 0 with every λᵢ = 0 the Lagrangian is zero on its domain, also where a constraint
+# with zero weight has an infinite derivative: √x₂ at x₂ = 0.
+boundary_objective(x, p) = sum(abs2, x)
+boundary_constraints!(res, x, p) = (res[1] = sqrt(x[2]); nothing)
+
+function check_all_weights_zero(ad)
+    of = OptimizationFunction(boundary_objective, ad; cons = boundary_constraints!)
+    fi = OptimizationBase.instantiate_function(of, [1.0, 1.0], ad, P0, 1; lag_h = true)
+    sparse_ad = ad isa AutoSparse
+    n = sparse_ad ? length(first(OptimizationBase.lag_hess_structure(fi.lag_hess_prototype))) : 3
+    θ = [1.0, 0.0]
+    @testset "p = $p" for p in (nothing, [2.0, 3.0])
+        H = sparse_ad ? similar(fi.lag_hess_prototype, Float64) : fill(NaN, 2, 2)
+        sparse_ad && fill!(nonzeros(H), NaN)
+        call_lag_h!(fi, H, θ, 0.0, [0.0], p)
+        @test iszero(H)
+        sparse_ad && @test SparseArrays.rowvals(H) == SparseArrays.rowvals(fi.lag_hess_prototype)
+        h = fill(NaN, n)
+        call_lag_h!(fi, h, θ, 0.0, [0.0], p)
+        @test iszero(h)
+    end
+    return nothing
+end
+
 @testset "Lagrangian Hessian of the Zygote and Enzyme extensions" begin
     @test Base.get_extension(OptimizationBase, :OptimizationZygoteExt) !== nothing
     @test Base.get_extension(OptimizationBase, :OptimizationEnzymeExt) !== nothing
@@ -156,12 +210,13 @@ end
         check_user_lag_h(ad)
     end
     @testset "out-of-place Enzyme" begin
-        @static if VERSION < v"1.11.0-DEV.0"
-            # Enzyme aborts on LTS: https://github.com/EnzymeAD/Enzyme.jl/issues/3574
-            @test_broken false
-        else
-            check_enzyme_oop()
-            check_enzyme_oop(Objective())
-        end
+        check_enzyme_oop()
+        check_enzyme_oop(Objective())
+    end
+    @testset "Enzyme, Float32 state and Float64 parameter" check_enzyme_mixed_precision()
+    @testset "all weights zero, $(nameof(typeof(ad)))" for ad in (
+            AutoZygote(), zygote_fwd, AutoSparse(AutoZygote()), AutoSparse(zygote_fwd),
+        )
+        check_all_weights_zero(ad)
     end
 end
