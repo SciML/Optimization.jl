@@ -53,6 +53,7 @@ offered by them:
   - OptimizationODE for optimization of steady-state and time-dependent ODE problems
   - OptimizationOptimJL for [Optim.jl](https://github.com/JuliaNLSolvers/Optim.jl)
   - OptimizationOptimisers for [Optimisers.jl](https://github.com/FluxML/Optimisers.jl) (machine learning optimizers)
+  - OptimizationPETSc for [PETSc](https://petsc.org/)'s Tao solvers via [PETSc.jl](https://github.com/JuliaParallel/PETSc.jl) (Julia 1.12 or later)
   - OptimizationPolyalgorithms for polyalgorithm optimization strategies
   - OptimizationPRIMA for [PRIMA.jl](https://github.com/libprima/PRIMA.jl)
   - OptimizationPyCMA for Python's CMA-ES implementation via [PythonCall.jl](https://github.com/JuliaPy/PythonCall.jl)

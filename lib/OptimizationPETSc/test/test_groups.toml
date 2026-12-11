@@ -1,0 +1,6 @@
+# PETSc.jl 0.5 requires Julia 1.12, so there is no LTS (1.10) entry.
+[Core]
+versions = ["1", "pre"]
+
+[QA]
+versions = ["1"]
