@@ -31,6 +31,19 @@ import SciMLBase
     sol_maxit = OptimizationBase.solve(prob, UOBYQA(), maxiters = 3)
     @test sol_maxit.retcode == SciMLBase.ReturnCode.MaxIters
 
+    @testset "store_prob" begin
+        cache = OptimizationBase.init(prob, NEWUOA(); maxiters = 1000)
+        @test cache.prob === nothing
+        @test OptimizationBase.solve!(cache).cache.prob === nothing
+        cache = OptimizationBase.init(
+            prob, NEWUOA(); maxiters = 1000, store_prob = Val(true)
+        )
+        @test cache.prob === prob
+        sol = OptimizationBase.solve!(cache)
+        @test sol.cache.prob === prob
+        @test 10 * sol.objective < l1
+    end
+
     @testset "sciml_prima_retcode enum mapping" begin
         m = OptimizationPRIMA.sciml_prima_retcode
         # PRIMA treats both SMALL_TR_RADIUS and FTARGET_ACHIEVED as success.

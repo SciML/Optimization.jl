@@ -35,6 +35,8 @@ keywords are forwarded unchanged.
 - `u0`: replacement initial value for the problem.
 - `p`: replacement parameter value for the problem.
 - `wrap`: whether to return the standard Optimization solution wrapper.
+- `store_prob`: `Val(true)` keeps the problem in an `OptimizationCache` as
+  `sol.cache.prob`; the default `Val(false)` does not.
 - `kwargs...`: common and solver-specific options.
 
 # Returns
