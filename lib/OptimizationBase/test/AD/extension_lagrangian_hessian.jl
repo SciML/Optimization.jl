@@ -163,6 +163,16 @@ end
 # with zero weight has an infinite derivative: √x₂ at x₂ = 0.
 boundary_objective(x, p) = sum(abs2, x)
 boundary_constraints!(res, x, p) = (res[1] = sqrt(x[2]); nothing)
+boundary_constraints(x, p) = [sqrt(x[2])]
+
+function check_enzyme_oop_all_weights_zero()
+    of = OptimizationFunction{false}(boundary_objective, AutoEnzyme(); cons = boundary_constraints)
+    fi = OptimizationBase.instantiate_function(of, [1.0, 1.0], AutoEnzyme(), P0, 1; lag_h = true)
+    θ = [1.0, 0.0]
+    @test iszero(fi.lag_h(θ, 0.0, [0.0]))
+    @test iszero(fi.lag_h(θ, 0.0, [0.0], [2.0, 3.0]))
+    return nothing
+end
 
 function check_all_weights_zero(ad)
     of = OptimizationFunction(boundary_objective, ad; cons = boundary_constraints!)
@@ -216,7 +226,9 @@ end
     @testset "Enzyme, Float32 state and Float64 parameter" check_enzyme_mixed_precision()
     @testset "all weights zero, $(nameof(typeof(ad)))" for ad in (
             AutoZygote(), zygote_fwd, AutoSparse(AutoZygote()), AutoSparse(zygote_fwd),
+            AutoEnzyme(),
         )
         check_all_weights_zero(ad)
     end
+    @testset "all weights zero, out-of-place Enzyme" check_enzyme_oop_all_weights_zero()
 end

@@ -299,7 +299,7 @@ function _instantiate_function(
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
-                all_weights_zero(σ, λ) && return zero_hessian!(h)
+                all_weights_zero(σ, λ) && (zero_hessian!(h); return nothing)
                 H = hessian(
                     lagrangian, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
@@ -633,7 +633,7 @@ function _instantiate_function(
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
-                all_weights_zero(σ, λ) && return zero_hessian!(h)
+                all_weights_zero(σ, λ) && (zero_hessian!(h); return nothing)
                 H = similar(prototype, promote_type(eltype(θ), eltype(h)))
                 hessian!(
                     lagrangian, H, lag_extras, soadtype, θ,

@@ -233,9 +233,18 @@ function cons_pushforward!(fmode, fcons, y, dy, θ, dθ, p)
     return nothing
 end
 
+# At σ = 0 with every λᵢ = 0 the Lagrangian is identically zero. Differentiating the
+# constraints would still multiply the zero adjoints by their derivatives, which gives NaN
+# where a derivative is infinite, such as that of √x₂ at x₂ = 0, so write zeros instead.
+function zero_lag_hessian!(vdbθ)
+    foreach(Enzyme.make_zero!, vdbθ)
+    return nothing
+end
+
 # The Lagrangian closure over the concrete functions is built behind the barrier, one closure
 # per branch, so that each has a concrete return type.
 function lagrangian_hessian!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
     if iszero(σ)
         lag_cons = x -> lagrangian_cons(x, cons, p, μ)
         return lag_hessian!(θ, lag_cons, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
@@ -245,6 +254,7 @@ function lagrangian_hessian!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vd
 end
 
 function lagrangian_hessian_oop!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
     if iszero(σ)
         lag_cons = x -> lagrangian_cons_oop(x, cons, p, μ)
         return lag_hessian!(θ, lag_cons, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
