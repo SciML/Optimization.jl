@@ -372,11 +372,25 @@ function _instantiate_function(
     elseif _ad_jac_jvp
         _cons_jvp_through_jacobian(_ad_cons_jac!, zeros(eltype(x), num_cons, length(x)))
     else
+        pushforward_cons = if adtype isa ADTypes.AutoFiniteDiff
+            let f = f, p = p, num_cons = num_cons
+                function (θ)
+                    res = zeros(_cons_out_eltype(θ, p), num_cons)
+                    if !applicable(f.cons, res, θ, p)
+                        res = zeros(eltype(θ), num_cons)
+                    end
+                    f.cons(res, θ, p)
+                    return res
+                end
+            end
+        else
+            cons_oop
+        end
         _prep_pushforward = prepare_pushforward(
-            cons_oop, adtype, x, (ones(eltype(x), length(x)),)
+            pushforward_cons, adtype, x, (ones(eltype(x), length(x)),)
         )
-        let cons_oop = cons_oop, _prep_pushforward = _prep_pushforward, adtype = adtype
-            (J, θ, v) -> only(pushforward!(cons_oop, (J,), _prep_pushforward, adtype, θ, (v,)))
+        let pushforward_cons = pushforward_cons, _prep_pushforward = _prep_pushforward, adtype = adtype
+            (J, θ, v) -> only(pushforward!(pushforward_cons, (J,), _prep_pushforward, adtype, θ, (v,)))
         end
     end
     conshess_sparsity = f.cons_hess_prototype
