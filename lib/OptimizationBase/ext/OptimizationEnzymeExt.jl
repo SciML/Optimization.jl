@@ -69,14 +69,29 @@ function cons_f2_oop(mode, x, dx, fcons, p, i)
     return nothing
 end
 
-function lagrangian(x, _f::Function, cons::Function, p, λ, σ = one(eltype(x)))
-    res = zeros(eltype(x), length(λ))
-    cons(res, x, p)
-    return σ * _f(x, p) + lagrangian_constraints(λ, res)
+# σ f(x, p) + Σᵢ λᵢ cᵢ(x, p), and Σᵢ λᵢ cᵢ(x, p) for σ = 0, where the objective is not
+# evaluated, as it may be undefined at x. Enzyme needs one concrete return type, and the
+# objective's may differ from the constraints', for example with a Float32 x and a Float64 p.
+# In place, the caller picks one function before differentiating; out of place, the return
+# type is fixed instead (see `lagrangian_oop`).
+# The objective and constraints may be any callable. The type parameters make Julia
+# specialize on them, so that Enzyme sees static calls.
+function lagrangian(x, _f::F, cons::C, p, λ, σ) where {F, C}
+    return σ * _f(x, p) + lagrangian_cons(x, cons, p, λ)
 end
 
-function lagrangian_oop(x, _f::Function, cons::Function, p, λ, σ = one(eltype(x)))
-    return σ * _f(x, p) + lagrangian_constraints(λ, cons(x, p))
+function lagrangian_cons(x, cons::C, p, λ) where {C}
+    res = zeros(eltype(x), length(λ))
+    cons(res, x, p)
+    return lagrangian_constraints(λ, res)
+end
+
+# Out of place, one closure for both branches, with its return type fixed to `T`: a closure
+# with only the constraint term, built from a vector the constraints return, trips Enzyme's
+# static activity analysis on Julia 1.13 (`EnzymeRuntimeActivityError` on the returned array).
+function lagrangian_oop(x, _f::F, cons::C, p, λ, σ, ::Type{T}) where {F, C, T}
+    value = convert(T, lagrangian_constraints(λ, cons(x, p)))
+    return iszero(σ) ? value : value + convert(T, σ * _f(x, p))
 end
 
 # Keep the constraint contraction in Julia for nested Enzyme differentiation.
@@ -221,9 +236,39 @@ function cons_pushforward!(fmode, fcons, y, dy, θ, dθ, p)
     return nothing
 end
 
-# The Lagrangian closure over the concrete functions is built behind the barrier.
+# At σ = 0 with every λᵢ = 0 the Lagrangian is identically zero. Differentiating the
+# constraints would still multiply the zero adjoints by their derivatives, which gives NaN
+# where a derivative is infinite, such as that of √x₂ at x₂ = 0, so write zeros instead.
+function zero_lag_hessian!(vdbθ)
+    foreach(Enzyme.make_zero!, vdbθ)
+    return nothing
+end
+
+# The Lagrangian closure over the concrete functions is built behind the barrier, one closure
+# per branch, so that each has a concrete return type.
 function lagrangian_hessian!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
+    if iszero(σ)
+        lag_cons = x -> lagrangian_cons(x, cons, p, μ)
+        return lag_hessian!(θ, lag_cons, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    end
     lag = x -> lagrangian(x, f, cons, p, μ, σ)
+    return lag_hessian!(θ, lag, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+end
+
+function lagrangian_hessian_oop!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
+    T = promote_type(eltype(θ), eltype(μ), typeof(σ))
+    return lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, T, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    )
+end
+
+# `T` as a static parameter, so that the closure calls `lagrangian_oop` with a constant type.
+function lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, ::Type{T}, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    ) where {T}
+    lag = x -> lagrangian_oop(x, f, cons, p, μ, σ, T)
     return lag_hessian!(θ, lag, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
 end
 
@@ -571,7 +616,7 @@ function OptimizationBase.instantiate_function(
             return
         end
     elseif lag_h == true && cons !== nothing
-        lag_h! = (θ, σ, μ, p = p) -> f.lag_h(θ, σ, μ, p)
+        lag_h! = (res, θ, σ, μ, p = p) -> f.lag_h(res, θ, σ, μ, p)
     else
         lag_h! = nothing
     end
@@ -895,9 +940,9 @@ function OptimizationBase.instantiate_function(
         end
 
         function lag_h!(θ, σ, μ, p = p)
-            lag = x -> lagrangian_oop(x, f.f, f.cons, p, μ, σ)
-            lag_hessian!(
-                θ, lag, fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ, lag_batch_width_value
+            lagrangian_hessian_oop!(
+                θ, f.f, f.cons, p, μ, σ, fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ,
+                lag_batch_width_value
             )
 
             H = Matrix{eltype(θ)}(undef, length(θ), length(θ))
