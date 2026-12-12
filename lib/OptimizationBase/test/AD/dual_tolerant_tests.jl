@@ -13,7 +13,7 @@
 #      the prep-free fallback instead of erroring on the prep built at the construction types.
 
 using OptimizationBase, Test, ForwardDiff, FiniteDiff, ReverseDiff
-using ADTypes, Enzyme, StaticArrays, LinearAlgebra
+using ADTypes, ChainRulesCore, Enzyme, StaticArrays, LinearAlgebra
 import SciMLBase
 using OptimizationBase: _prep_valid
 
@@ -452,8 +452,38 @@ end
     end
 end
 
-# Guards the dual-`p` promotion against disturbing Enzyme. Julia 1.10 is left out: this
-# backend pair raises `EnzymeNoShadowError` there, with or without the promotion.
+struct IterationCountingDict <: AbstractDict{Int, Float64}
+    data::Dict{Int, Float64}
+    iterations::Base.RefValue{Int}
+end
+
+Base.length(p::IterationCountingDict) = length(p.data)
+Base.getindex(p::IterationCountingDict, i::Int) = p.data[i]
+function Base.iterate(p::IterationCountingDict, state...)
+    p.iterations[] += 1
+    return iterate(p.data, state...)
+end
+
+@testset "Packed lag_h does not iterate over plain dictionary parameters" begin
+    objective(x, p) = p[1] * (x[1]^2 + x[2]^2)
+    function constraint!(res, x, p)
+        res[1] = p[1] * x[1]^2 * x[2]
+        return nothing
+    end
+    p = IterationCountingDict(Dict(1 => 2.0, 2 => 3.0), Ref(0))
+    x, λ = [1.0, 2.0], [3.0]
+    ad = ADTypes.AutoForwardDiff()
+    fi = OptimizationBase.instantiate_function(
+        OptimizationFunction(objective, ad; cons = constraint!), x, ad, p, 1; lag_h = true
+    )
+    packed = zeros(3)
+    p.iterations[] = 0
+    fi.lag_h(packed, x, 1.0, λ)
+    @test packed == [28.0, 12.0, 4.0]
+    @test p.iterations[] == 0
+end
+
+# This backend pair raises `EnzymeNoShadowError` on Julia 1.10.
 VERSION >= v"1.11" && @testset "lag_h with Enzyme forward over reverse" begin
     so = OptimizationBase.DifferentiationInterface.SecondOrder(
         ADTypes.AutoEnzyme(; mode = Enzyme.Forward),
@@ -466,6 +496,28 @@ VERSION >= v"1.11" && @testset "lag_h with Enzyme forward over reverse" begin
         H = zeros(2, 2)
         fi.lag_h(H, xt, σ, [0.5], p)
         @test H ≈ ForwardDiff.hessian(x -> σ * objp(x, p) + 0.5 * consp(x, p)[1], xt)
+    end
+
+    objective(x, p) = x[1]^2 + x[2]^2
+    constraint(x, p) = [x[1]^2 * x[2]]
+    function constraint!(res, x, p)
+        res[1] = x[1]^2 * x[2]
+        return nothing
+    end
+    x, λ = [1.0, 2.0], [1.0]
+    @testset "Parameter-independent Hessian, in-place = $inplace" for inplace in (true, false)
+        derivative = ForwardDiff.derivative(2.0) do q
+            optf = OptimizationFunction{inplace}(objective, so; cons = inplace ? constraint! : constraint)
+            fi = OptimizationBase.instantiate_function(optf, x, so, [q], 1; lag_h = true)
+            if inplace
+                H = zeros(typeof(q), 2, 2)
+                fi.lag_h(H, x, 1.0, λ)
+                H
+            else
+                fi.lag_h(x, 1.0, λ)
+            end
+        end
+        @test derivative == zeros(2, 2)
     end
 end
 
