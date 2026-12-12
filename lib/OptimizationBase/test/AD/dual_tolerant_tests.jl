@@ -14,6 +14,7 @@
 
 using OptimizationBase, Test, ForwardDiff, FiniteDiff
 using ADTypes, Enzyme
+using LinearAlgebra: BLAS
 import SciMLBase
 using OptimizationBase: _prep_valid
 
@@ -211,4 +212,67 @@ end
     jvp = zeros(Float32, 1)
     fi.cons_jvp(jvp, x, Float32[3, 0])
     @test jvp ≈ Float32[6] rtol = 1.0e-3
+end
+
+struct _AllowsOnlyConsJVP end
+SciMLBase.allowsconsjvp(::_AllowsOnlyConsJVP) = true
+
+@testset "FiniteDiff native constraint JVP with BLAS" begin
+    function cons!(out, x, p)
+        BLAS.gemv!('N', Float32(p[1]), Float32[2 -1; -3 4], x, 0.0f0, out)
+        return nothing
+    end
+    x = Float32[1, 2]
+    f = OptimizationFunction((x, p) -> sum(x), AutoFiniteDiff(); cons = cons!)
+    prob = SciMLBase.OptimizationProblem(f, x, [1.0]; lcons = zeros(2), ucons = zeros(2))
+    cache = OptimizationBase.OptimizationCache(prob, _AllowsOnlyConsJVP())
+    @test cache.f.cons_j === nothing
+    jvp = zeros(Float32, 2)
+    cache.f.cons_jvp(jvp, x, Float32[1, 2])
+    @test jvp ≈ Float32[0, 5] rtol = 1.0e-3
+end
+
+@testset "FiniteDiff constraint JVP preserves unrelated dispatch errors" begin
+    state_only(::Vector{Float32}) = nothing
+    function cons!(out, x, p)
+        if eltype(out) !== eltype(x)
+            state_only(p)
+        end
+        out .= x
+        return nothing
+    end
+    x = Float32[1, 2]
+    ad = AutoFiniteDiff()
+    f = OptimizationFunction((x, p) -> sum(x), ad; cons = cons!)
+    @test_throws MethodError OptimizationBase.instantiate_function(
+        f, x, ad, [1.0], 2; cons_jvp = true
+    )
+end
+
+@testset "FiniteDiff native constraint JVP fallback allocations" begin
+    function cons!(out::AbstractVector{T}, x::AbstractVector{T}, p) where {T}
+        out .= T(p[1]) .* x
+        return nothing
+    end
+    function warmed_allocations(jvp!::F, out, x, v) where {F}
+        jvp!(out, x, v)
+        return @allocated jvp!(out, x, v)
+    end
+    x = zeros(Float32, 10_000)
+    v = ones(Float32, length(x))
+    ad = AutoFiniteDiff()
+    f = OptimizationFunction((x, p) -> sum(x), ad; cons = cons!)
+    mixed = similar(x)
+    control = similar(x)
+    mixed_jvp = OptimizationBase.instantiate_function(
+        f, x, ad, [2.0], length(x); cons_jvp = true
+    ).cons_jvp
+    control_jvp = OptimizationBase.instantiate_function(
+        f, x, ad, Float32[2], length(x); cons_jvp = true
+    ).cons_jvp
+    mixed_bytes = warmed_allocations(mixed_jvp, mixed, x, v)
+    control_bytes = warmed_allocations(control_jvp, control, x, v)
+    @test mixed ≈ control
+    @test control ≈ fill(2.0f0, length(x)) rtol = 1.0e-3
+    @test abs(mixed_bytes - control_bytes) < sizeof(mixed)
 end
