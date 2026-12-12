@@ -188,6 +188,34 @@ function OptimizationBase.__solve(
     )
 end
 
+struct MockCheckpointSolver end
+SciMLBase.has_init(::MockCheckpointSolver) = true
+
+function OptimizationBase.__solve(
+        cache::OptimizationBase.OptimizationCache{MockCheckpointSolver}
+    )
+    u = cache.u0
+    return SciMLBase.build_solution(
+        cache, cache.opt, u, cache.f.f(u, cache.p);
+        original = get(cache.solver_args, :store_prob, false),
+        retcode = ReturnCode.Success
+    )
+end
+
+@testset "solver checkpoint keyword forwarding" begin
+    prob = simple_prob()
+    alg = MockCheckpointSolver()
+
+    @testset "store_prob = $store_prob" for store_prob in (true, Val(true))
+        @test solve(prob, alg; store_prob).original === store_prob
+
+        cache = init(prob, alg; store_prob, cache_store_prob = Val(true))
+        sol = solve!(cache)
+        @test sol.original === store_prob
+        @test sol.cache.prob === prob
+    end
+end
+
 # has_init routes the constrained problem through the real OptimizationCache.
 struct MockSolverWithInitCons end
 SciMLBase.has_init(::MockSolverWithInitCons) = true
@@ -381,10 +409,6 @@ end
     @test _mock_ncalls[] == 1
 end
 
-# ============================================================
-# `store_prob` keeps the original OptimizationProblem in the cache (issue #1191)
-# ============================================================
-
 function cons_problem()
     objfun = (x, p) -> sum(abs2, x) + sum(p)
     consfun = (res, x, p) -> (res .= x[1]^2 + x[2]^2 - p[1])
@@ -401,26 +425,26 @@ end
     cache = init(prob, alg)
     @test cache.prob === nothing
     @test fieldtype(typeof(cache), :prob) === Nothing
-    @test !haskey(cache.solver_args, :store_prob)
+    @test !haskey(cache.solver_args, :cache_store_prob)
     @test solve!(cache).cache.prob === nothing
     @test solve(prob, alg).cache.prob === nothing
 
-    cache_false = init(prob, alg; store_prob = Val(false))
+    cache_false = init(prob, alg; cache_store_prob = Val(false))
     @test cache_false.prob === nothing
     @test typeof(cache_false) == typeof(cache)
-    @test !haskey(cache_false.solver_args, :store_prob)
+    @test !haskey(cache_false.solver_args, :cache_store_prob)
 
-    @test_throws TypeError init(prob, alg; store_prob = true)
+    @test_throws TypeError init(prob, alg; cache_store_prob = true)
 end
 
-@testset "store_prob = Val(true) keeps the original problem" begin
+@testset "cache_store_prob = Val(true) keeps the original problem" begin
     prob, objfun, consfun, p0 = cons_problem()
     alg = MockSolverWithInitCons()
 
-    cache = init(prob, alg; store_prob = Val(true))
+    cache = init(prob, alg; cache_store_prob = Val(true))
     @test cache.prob === prob
     @test fieldtype(typeof(cache), :prob) === typeof(prob)
-    @test !haskey(cache.solver_args, :store_prob)
+    @test !haskey(cache.solver_args, :cache_store_prob)
 
     sol = solve!(cache)
     @test sol.cache.prob === prob
@@ -440,7 +464,7 @@ end
     @test p0 == [3.0, 5.0]
 
     # `solve` remakes the problem, so identity does not hold on this path.
-    sol2 = solve(prob, alg; store_prob = Val(true))
+    sol2 = solve(prob, alg; cache_store_prob = Val(true))
     @test sol2.cache.prob isa OptimizationProblem
     @test sol2.cache.prob.f.f === objfun
     @test sol2.cache.prob.f.cons === consfun

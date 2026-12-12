@@ -64,7 +64,7 @@ function OptimizationBase.OptimizationCache(
         reltol::Union{Number, Nothing} = nothing,
         progress = false,
         verbose = OptimizationBase.OptimizationVerbosity(),
-        store_prob::Union{Val{true}, Val{false}} = Val(false),
+        cache_store_prob::Union{Val{true}, Val{false}} = Val(false),
         kwargs...
     )
     reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob.p)
@@ -99,7 +99,7 @@ function OptimizationBase.OptimizationCache(
         progress, callback, nothing,
         OptimizationBase.OptimizationBase.AnalysisResults(nothing, nothing),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose, store_prob isa Val{true} ? prob : nothing
+        processed_verbose, cache_store_prob isa Val{true} ? prob : nothing
     )
 end
 
