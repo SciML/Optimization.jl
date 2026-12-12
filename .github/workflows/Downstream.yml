@@ -18,7 +18,7 @@ jobs:
           - {user: SciML, repo: DiffEqFlux.jl, group: All, subdirs: ".,lib/OptimizationOptimJL,lib/OptimizationOptimisers"}
           - {user: SciML, repo: NeuralPDE.jl, group: NNPDE1, subdirs: ".,lib/OptimizationOptimJL,lib/OptimizationOptimisers"}
           - {user: SciML, repo: NeuralPDE.jl, group: NNPDE2, subdirs: ".,lib/OptimizationOptimJL,lib/OptimizationOptimisers"}
-          - {user: SciML, repo: ModelingToolkit.jl, group: Optimization, subdirs: ".,lib/OptimizationBase,lib/OptimizationMOI,lib/OptimizationOptimJL"}
+          - {user: SciML, repo: ModelingToolkit.jl, group: Optimization, subdirs: ".,lib/OptimizationBase,lib/OptimizationMOI,lib/OptimizationOptimJL", os: ubuntu-24.04}
     uses: "SciML/.github/.github/workflows/downstream.yml@v1"
     with:
       owner: "${{ matrix.package.user }}"
@@ -26,4 +26,5 @@ jobs:
       group: "${{ matrix.package.group }}"
       upstream-subdirs: "${{ matrix.package.subdirs }}"
       julia-version: "1"
+      os: "${{ matrix.package.os || 'ubuntu-latest' }}"
     secrets: "inherit"
