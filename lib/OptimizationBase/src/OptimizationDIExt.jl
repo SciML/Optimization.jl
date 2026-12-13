@@ -166,18 +166,27 @@ function _lag_h_state(
 end
 
 function _lag_h_state(
-        θ, ::AbstractDict{<:Any, <:Union{Float16, Float32, Float64, BigFloat}},
+        θ, ::AbstractDict,
         ::DifferentiationInterface.SecondOrder{<:ADTypes.AutoForwardDiff, <:ADTypes.AutoForwardDiff}
     )
     return θ
 end
 
+_prepare_cons_lag_hessian(f, ad, x, λ, p) = nothing
+
+function _prepare_cons_lag_hessian(
+        f, ad::DifferentiationInterface.SecondOrder{<:ADTypes.AutoForwardDiff, <:ADTypes.AutoForwardDiff},
+        x, λ, p
+    )
+    return prepare_hessian(f, ad, x, Constant(λ), Constant(p))
+end
+
 @inline function _iip_lag_h_clos(
-        lagrangian, cons_lagrangian, _lag_prep, soadtype, cons_h_weighted!, p,
+        lagrangian, cons_lagrangian, _lag_prep, _cons_lag_prep, soadtype, cons_h_weighted!, p,
         ::Type{Tx0}, ::Type{Tp0}, ::Type{Tσ0}, ::Type{Tλ0}
     ) where {Tx0, Tp0, Tσ0, Tλ0}
     packed_hessian = _oop_lag_h_clos(
-        lagrangian, cons_lagrangian, _lag_prep, soadtype, p, Tx0, Tp0, Tσ0, Tλ0
+        lagrangian, cons_lagrangian, _lag_prep, _cons_lag_prep, soadtype, p, Tx0, Tp0, Tσ0, Tλ0
     )
     return let lagrangian = lagrangian, cons_lagrangian = cons_lagrangian,
             _lag_prep = _lag_prep, soadtype = soadtype,
@@ -219,15 +228,20 @@ end
     end
 end
 @inline function _oop_lag_h_clos(
-        lagrangian, cons_lagrangian, _lag_prep, soadtype, p,
+        lagrangian, cons_lagrangian, _lag_prep, _cons_lag_prep, soadtype, p,
         ::Type{Tx0}, ::Type{Tp0}, ::Type{Tσ0}, ::Type{Tλ0}
     ) where {Tx0, Tp0, Tσ0, Tλ0}
     return let lagrangian = lagrangian, cons_lagrangian = cons_lagrangian,
-            _lag_prep = _lag_prep, soadtype = soadtype, p = p
+            _lag_prep = _lag_prep, _cons_lag_prep = _cons_lag_prep, soadtype = soadtype, p = p
         function _lag_h!(θ, σ, λ, p = p)
             θ = _lag_h_state(θ, p, soadtype)
             return if σ == zero(eltype(θ))
-                hessian(cons_lagrangian, soadtype, θ, Constant(λ), Constant(p))
+                if _cons_lag_prep !== nothing && _prep_valid(Tx0, θ) &&
+                        _prep_valid(Tλ0, λ) && _prep_valid(Tp0, p)
+                    hessian(cons_lagrangian, _cons_lag_prep, soadtype, θ, Constant(λ), Constant(p))
+                else
+                    hessian(cons_lagrangian, soadtype, θ, Constant(λ), Constant(p))
+                end
             elseif _prep_valid(Tx0, θ) && _prep_valid(Tσ0, σ) && _prep_valid(Tλ0, λ) &&
                     _prep_valid(Tp0, p)
                 hessian(
@@ -659,9 +673,10 @@ function _instantiate_function(
         _lag_prep = prepare_hessian(
             lagrangian, soadtype, x, Constant(_σ0), Constant(_λ0), Constant(p)
         )
+        _cons_lag_prep = _prepare_cons_lag_hessian(cons_lagrangian, soadtype, x, _λ0, p)
         lag_hess_prototype = zeros(Bool, length(x), length(x))
         _iip_lag_h_clos(
-            lagrangian, cons_lagrangian, _lag_prep, soadtype, cons_h_weighted!, p,
+            lagrangian, cons_lagrangian, _lag_prep, _cons_lag_prep, soadtype, cons_h_weighted!, p,
             Tx0, Tp0, typeof(_σ0), typeof(_λ0)
         )
     elseif lag_h == true && f.cons !== nothing
@@ -914,9 +929,10 @@ function _instantiate_function(
         _lag_prep = prepare_hessian(
             lagrangian, soadtype, x, Constant(_σ0), Constant(_λ0), Constant(p)
         )
+        _cons_lag_prep = _prepare_cons_lag_hessian(cons_lagrangian, soadtype, x, _λ0, p)
         lag_hess_prototype = zeros(Bool, length(x), length(x))
         _oop_lag_h_clos(
-            lagrangian, cons_lagrangian, _lag_prep, soadtype, p,
+            lagrangian, cons_lagrangian, _lag_prep, _cons_lag_prep, soadtype, p,
             Tx0, Tp0, typeof(_σ0), typeof(_λ0)
         )
     elseif lag_h == true && f.cons !== nothing

@@ -452,8 +452,8 @@ end
     end
 end
 
-struct IterationCountingDict <: AbstractDict{Int, Float64}
-    data::Dict{Int, Float64}
+struct IterationCountingDict{V} <: AbstractDict{Int, V}
+    data::Dict{Int, V}
     iterations::Base.RefValue{Int}
 end
 
@@ -470,17 +470,31 @@ end
         res[1] = p[1] * x[1]^2 * x[2]
         return nothing
     end
-    p = IterationCountingDict(Dict(1 => 2.0, 2 => 3.0), Ref(0))
     x, λ = [1.0, 2.0], [3.0]
     ad = ADTypes.AutoForwardDiff()
-    fi = OptimizationBase.instantiate_function(
+    instantiate(p) = OptimizationBase.instantiate_function(
         OptimizationFunction(objective, ad; cons = constraint!), x, ad, p, 1; lag_h = true
     )
-    packed = zeros(3)
-    p.iterations[] = 0
-    fi.lag_h(packed, x, 1.0, λ)
-    @test packed == [28.0, 12.0, 4.0]
-    @test p.iterations[] == 0
+    @testset "$V" for V in (Float64, Int, Any)
+        p = IterationCountingDict(Dict{Int, V}(1 => 2, 2 => 3), Ref(0))
+        fi = instantiate(p)
+        packed = zeros(3)
+        p.iterations[] = 0
+        fi.lag_h(packed, x, 1.0, λ)
+        @test packed == [28.0, 12.0, 4.0]
+        @test p.iterations[] == 0
+    end
+
+    fi = instantiate(Dict(1 => 2.0))
+    @testset "Typed dual dictionary, σ = $σ" for σ in (0.0, 1.0)
+        derivative = ForwardDiff.derivative(2.0) do q
+            p = Dict(1 => q)
+            packed = zeros(typeof(q), 3)
+            fi.lag_h(packed, x, σ, λ, p)
+            packed
+        end
+        @test derivative == [12 + 2σ, 6, 2σ]
+    end
 end
 
 # This backend pair raises `EnzymeNoShadowError` on Julia 1.10.
@@ -534,6 +548,35 @@ end
         fi.lag_h(packed, x, 0.0, [1.0], p)
         @test H == [2p[1] 0; 0 2]
         @test packed == [2p[1], 0, 2]
+    end
+end
+
+@testset "Packed zero-weight Lagrangian reuses the constraint preparation" begin
+    objective(x, p) = sum(abs2, x)
+    function constraints!(res, x, p)
+        fill!(res, p[1] * sum(abs2, x))
+        return nothing
+    end
+    function packed_allocations(lag_h!, packed, x, σ, λ)
+        lag_h!(packed, x, σ, λ)
+        return @allocated lag_h!(packed, x, σ, λ)
+    end
+
+    ad = ADTypes.AutoForwardDiff()
+    p, λ = [2.0], ones(3)
+    @testset "$n variables" for n in (2, 10)
+        x = fill(2.0, n)
+        fi = OptimizationBase.instantiate_function(
+            OptimizationFunction(objective, ad; cons = constraints!), x, ad, p, 3; lag_h = true
+        )
+        packed = zeros(n * (n + 1) ÷ 2)
+        nonzero_weight = packed_allocations(fi.lag_h, packed, x, 1.0, λ)
+        expected = [i == j ? 12.0 : 0.0 for i in 1:n for j in 1:i]
+        for _ in 1:2
+            zero_weight = packed_allocations(fi.lag_h, packed, x, 0.0, λ)
+            @test packed == expected
+            @test zero_weight <= 2 * nonzero_weight
+        end
     end
 end
 
