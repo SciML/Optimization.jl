@@ -2,6 +2,7 @@ module OptimizationPRIMA
 
 using OptimizationBase, SciMLBase, Reexport
 @reexport using PRIMA
+import PRIMA_jll
 
 abstract type PRIMASolvers end
 
