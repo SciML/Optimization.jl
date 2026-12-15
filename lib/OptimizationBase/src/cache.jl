@@ -23,6 +23,8 @@ public solver interface.
 # Keyword Arguments
 
 - `callback`: callback invoked after an optimization step.
+- `save_state`: function of the state to save; see [`state_trajectory`](@ref).
+- `save_every`: save every `save_every`-th callback call.
 - `maxiters`: maximum number of iterations.
 - `maxtime`: maximum runtime in seconds.
 - `abstol`: absolute tolerance.
@@ -71,6 +73,8 @@ end
 function OptimizationCache(
         prob::SciMLBase.OptimizationProblem, opt;
         callback = DEFAULT_CALLBACK,
+        save_state = nothing,
+        save_every::Integer = 1,
         maxiters::Union{Number, Nothing} = nothing,
         maxtime::Union{Number, Nothing} = nothing,
         abstol::Union{Number, Nothing} = nothing,
@@ -152,7 +156,9 @@ function OptimizationCache(
     return OptimizationCache(
         opt, f, reinit_cache_passedon, prob.lb, prob.ub, prob.lcons,
         prob.ucons, prob.sense,
-        progress, despecialize_callback(prob.f, callback), manifold,
+        progress,
+        despecialize_callback(prob.f, _state_saving_callback(callback, save_state, save_every)),
+        manifold,
         AnalysisResults(obj_res, cons_res),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
         processed_verbose
