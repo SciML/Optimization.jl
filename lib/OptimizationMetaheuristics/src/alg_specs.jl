@@ -29,10 +29,12 @@ const _METAHEURISTICS_SPECS = (
     ),
 )
 
-SciMLBase.alg_spec(::Type{<:Metaheuristics.Algorithm}) = _METAHEURISTICS_SPECS
+SciMLBase.alg_spec(::Type{Metaheuristics.Algorithm}) = _METAHEURISTICS_SPECS
+SciMLBase.alg_spec(::Type{<:Metaheuristics.Algorithm{<:Metaheuristics.ECA}}) = _METAHEURISTICS_SPECS[1]
+SciMLBase.alg_spec(::Type{<:Metaheuristics.Algorithm{<:Metaheuristics.DE}}) = _METAHEURISTICS_SPECS[2]
 
 function SciMLBase.alg_spec(opt::Metaheuristics.Algorithm)
     opt.parameters isa Metaheuristics.ECA && return _METAHEURISTICS_SPECS[1]
     opt.parameters isa Metaheuristics.DE && return _METAHEURISTICS_SPECS[2]
-    return _METAHEURISTICS_SPECS
+    return nothing
 end

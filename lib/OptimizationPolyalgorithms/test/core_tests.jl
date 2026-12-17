@@ -12,3 +12,10 @@ using Test
     sol = OptimizationBase.solve(prob, PolyOpt(), maxiters = 1000)
     @test 10 * sol.objective < l1
 end
+
+@testset "alg_spec" begin
+    s = OptimizationBase.SciMLBase.alg_spec(PolyOpt)
+    @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+    @test s.id === :polyopt
+    @test OptimizationBase.SciMLBase.alg_spec(PolyOpt()) == s
+end

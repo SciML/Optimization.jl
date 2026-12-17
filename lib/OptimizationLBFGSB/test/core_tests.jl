@@ -107,3 +107,11 @@ import SciMLBase
         @test nboxes == 0
     end
 end
+
+@testset "alg_spec" begin
+    s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
+    @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+    @test s.id === :lbfgsb
+    @test s.provider === :lbfgsb
+    @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
+end

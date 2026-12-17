@@ -681,3 +681,11 @@ end
     @test m_end.level == Base.LogLevel(-1)
     @test m_end.message == "done"
 end
+
+@testset "alg_spec" begin
+    s = OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer)
+    @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+    @test s.id === :madnlp
+    @test s.provider === :madnlp
+    @test OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer()) == s
+end

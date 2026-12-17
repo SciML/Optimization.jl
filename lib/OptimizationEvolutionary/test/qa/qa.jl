@@ -23,6 +23,7 @@ run_qa(
             broken = true,
             treat_as_own = [
                 SciMLBase.__solve,
+                SciMLBase.alg_spec,
                 SciMLBase.allowsbounds,
                 SciMLBase.allowscallback,
                 SciMLBase.allowsconstraints,

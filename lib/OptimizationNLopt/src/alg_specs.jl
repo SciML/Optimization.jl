@@ -94,5 +94,7 @@ function SciMLBase.alg_spec(opt::NLopt.Algorithm)
     opt === NLopt.GN_CRS2_LM && return _NLOPT_SPECS[5]
     opt === NLopt.GN_DIRECT && return _NLOPT_SPECS[6]
     opt === NLopt.GN_ESCH && return _NLOPT_SPECS[7]
-    return _NLOPT_SPECS
+    return nothing
 end
+
+SciMLBase.alg_spec(opt::NLopt.Opt) = SciMLBase.alg_spec(opt.algorithm)

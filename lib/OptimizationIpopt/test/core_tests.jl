@@ -334,3 +334,11 @@ end
         @test sol2.stats.iterations <= 5
     end
 end
+
+@testset "alg_spec" begin
+    s = SciMLBase.alg_spec(IpoptOptimizer)
+    @test s isa SciMLBase.OptimizationAlgSpec
+    @test s.id === :ipopt
+    @test s.provider === :ipopt
+    @test SciMLBase.alg_spec(IpoptOptimizer()) == s
+end

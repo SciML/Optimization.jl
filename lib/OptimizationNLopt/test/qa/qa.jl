@@ -28,6 +28,7 @@ run_qa(
             treat_as_own = [
                 SciMLBase.__init,
                 SciMLBase.__solve,
+                SciMLBase.alg_spec,
                 SciMLBase.allowsbounds,
                 SciMLBase.allowscallback,
                 SciMLBase.allowsconstraints,
@@ -42,7 +43,7 @@ run_qa(
     ),
     ei_kwargs = (;
         all_qualified_accesses_via_owners = (; ignore = (:OptimizationStats,)),
-        all_qualified_accesses_are_public = (; ignore = (:AUGLAG, :LD_AUGLAG, :LN_AUGLAG, :OptimizationState, :OptimizationStats, :__init, :__solve, :_check_and_convert_maxiters, :_check_and_convert_maxtime, :allowscallback, :nlopt_set_param, :requiresconsjac, :requiresgradient, :requireshessian, :supports_sense)),
+        all_qualified_accesses_are_public = (; ignore = (:AUGLAG, :GN_CRS2_LM, :GN_DIRECT, :GN_ESCH, :LD_AUGLAG, :LD_LBFGS, :LD_SLSQP, :LN_AUGLAG, :LN_BOBYQA, :OptimizationState, :OptimizationStats, :__init, :__solve, :_check_and_convert_maxiters, :_check_and_convert_maxtime, :allowscallback, :nlopt_set_param, :requiresconsjac, :requiresgradient, :requireshessian, :supports_sense)),
         all_explicit_imports_are_public = (; ignore = (:deduce_retcode,)),
     ),
     reexports_allow = NLOPT_REEXPORTS,
