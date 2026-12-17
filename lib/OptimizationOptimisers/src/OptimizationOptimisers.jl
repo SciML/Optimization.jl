@@ -201,4 +201,6 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
     return SciMLBase.build_solution(cache, cache.opt, θ, first(x)[1]; stats)
 end
 
+include("alg_specs.jl")
+
 end

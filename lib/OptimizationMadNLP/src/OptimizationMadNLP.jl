@@ -237,4 +237,6 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: MadNLPOptimi
     )
 end
 
+include("alg_specs.jl")
+
 end

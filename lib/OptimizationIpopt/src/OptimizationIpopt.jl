@@ -442,4 +442,6 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: IpoptOptimiz
     )
 end
 
+include("alg_specs.jl")
+
 end # OptimizationIpopt

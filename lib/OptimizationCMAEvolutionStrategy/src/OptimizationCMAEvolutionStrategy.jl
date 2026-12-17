@@ -145,4 +145,6 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: CMAEvolution
     )
 end
 
+include("alg_specs.jl")
+
 end

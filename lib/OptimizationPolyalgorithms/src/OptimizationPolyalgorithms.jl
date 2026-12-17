@@ -64,4 +64,6 @@ end
 
 export PolyOpt
 
+include("alg_specs.jl")
+
 end

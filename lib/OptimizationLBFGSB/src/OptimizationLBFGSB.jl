@@ -300,4 +300,6 @@ end
 
 export LBFGSB
 
+include("alg_specs.jl")
+
 end
