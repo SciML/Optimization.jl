@@ -88,3 +88,5 @@ sol = solve(
     maxiters = 100000, maxtime = 1000.0
 )
 ```
+
+Solver metadata covers the single-objective BlackBoxOptim methods. The multi-objective `BBO_borg_moea()` wrapper has no metadata entry.
