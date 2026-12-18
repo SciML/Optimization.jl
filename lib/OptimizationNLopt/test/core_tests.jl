@@ -234,17 +234,19 @@ using Test, Random
     end
 end
 
-@testset "alg_spec" begin
-    specs = OptimizationBase.SciMLBase.alg_spec(NLopt.Algorithm)
-    @test specs isa Tuple && length(specs) == 7
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.LD_LBFGS()).id === :nlopt_ld_lbfgs
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.Opt(:LD_LBFGS, 2)).id === :nlopt_ld_lbfgs
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.LN_BOBYQA()).derivative_free === true
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.AUGLAG()).solve_kwargs.local_method === NLopt.LD_LBFGS
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.LN_NELDERMEAD()) === nothing
-    @test OptimizationBase.SciMLBase.alg_spec(NLopt.Opt(:LN_NELDERMEAD, 2)) === nothing
-    for s in specs
-        @test s.constructor() isa NLopt.Algorithm
-        @test haskey(s.solve_kwargs, :reltol)
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        specs = OptimizationBase.SciMLBase.alg_spec(NLopt.Algorithm)
+        @test specs isa Tuple && length(specs) == 7
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.LD_LBFGS()).id === :nlopt_ld_lbfgs
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.Opt(:LD_LBFGS, 2)).id === :nlopt_ld_lbfgs
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.LN_BOBYQA()).derivative_free === true
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.AUGLAG()).solve_kwargs.local_method === NLopt.LD_LBFGS
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.LN_NELDERMEAD()) === nothing
+        @test OptimizationBase.SciMLBase.alg_spec(NLopt.Opt(:LN_NELDERMEAD, 2)) === nothing
+        for s in specs
+            @test s.constructor() isa NLopt.Algorithm
+            @test haskey(s.solve_kwargs, :reltol)
+        end
     end
 end

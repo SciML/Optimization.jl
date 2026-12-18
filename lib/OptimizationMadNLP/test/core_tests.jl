@@ -682,10 +682,12 @@ end
     @test m_end.message == "done"
 end
 
-@testset "alg_spec" begin
-    s = OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer)
-    @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
-    @test s.id === :madnlp
-    @test s.provider === :madnlp
-    @test OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer()) == s
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :madnlp
+        @test s.provider === :madnlp
+        @test OptimizationBase.SciMLBase.alg_spec(MadNLPOptimizer()) == s
+    end
 end

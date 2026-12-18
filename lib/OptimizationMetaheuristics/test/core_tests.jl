@@ -271,19 +271,21 @@ Random.seed!(42)
     end
 end
 
-@testset "alg_spec" begin
-    specs = OptimizationBase.SciMLBase.alg_spec(Metaheuristics.Algorithm)
-    @test specs isa Tuple && length(specs) == 2
-    eca = Metaheuristics.ECA()
-    de = Metaheuristics.DE()
-    pso = Metaheuristics.PSO()
-    @test OptimizationBase.SciMLBase.alg_spec(eca).id === :metaheuristics_eca
-    @test OptimizationBase.SciMLBase.alg_spec(typeof(eca)).id === :metaheuristics_eca
-    @test OptimizationBase.SciMLBase.alg_spec(de).id === :metaheuristics_de
-    @test OptimizationBase.SciMLBase.alg_spec(typeof(de)).id === :metaheuristics_de
-    @test OptimizationBase.SciMLBase.alg_spec(pso) === nothing
-    @test OptimizationBase.SciMLBase.alg_spec(typeof(pso)) === nothing
-    for s in specs
-        @test s.constructor() isa Metaheuristics.Algorithm
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        specs = OptimizationBase.SciMLBase.alg_spec(Metaheuristics.Algorithm)
+        @test specs isa Tuple && length(specs) == 2
+        eca = Metaheuristics.ECA()
+        de = Metaheuristics.DE()
+        pso = Metaheuristics.PSO()
+        @test OptimizationBase.SciMLBase.alg_spec(eca).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(eca)).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(de).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(de)).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(pso) === nothing
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(pso)) === nothing
+        for s in specs
+            @test s.constructor() isa Metaheuristics.Algorithm
+        end
     end
 end

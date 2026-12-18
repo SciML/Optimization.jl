@@ -349,16 +349,18 @@ end
     @test sol.u ≈ [1.0, 2.0] atol = 1.0e-3
 end
 
-@testset "alg_spec" begin
-    for (T, expected_id) in (
-            (Optimisers.Adam, :optimisers_adam),
-            (Optimisers.AdamW, :optimisers_adamw),
-            (Optimisers.RMSProp, :optimisers_rmsprop),
-        )
-        s = OptimizationBase.SciMLBase.alg_spec(T)
-        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
-        @test s.id === expected_id
-        @test s.stochastic === true
-        @test OptimizationBase.SciMLBase.alg_spec(T()) == s
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        for (T, expected_id) in (
+                (Optimisers.Adam, :optimisers_adam),
+                (Optimisers.AdamW, :optimisers_adamw),
+                (Optimisers.RMSProp, :optimisers_rmsprop),
+            )
+            s = OptimizationBase.SciMLBase.alg_spec(T)
+            @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+            @test s.id === expected_id
+            @test s.stochastic === true
+            @test OptimizationBase.SciMLBase.alg_spec(T()) == s
+        end
     end
 end

@@ -56,11 +56,13 @@ import SciMLBase
     end
 end
 
-@testset "alg_spec" begin
-    s = SciMLBase.alg_spec(CMAEvolutionStrategyOpt)
-    @test s isa SciMLBase.OptimizationAlgSpec
-    @test s.id === :cmaes
-    @test s.global_opt === true
-    @test s.derivative_free === true
-    @test SciMLBase.alg_spec(CMAEvolutionStrategyOpt()) == s
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = SciMLBase.alg_spec(CMAEvolutionStrategyOpt)
+        @test s isa SciMLBase.OptimizationAlgSpec
+        @test s.id === :cmaes
+        @test s.global_opt === true
+        @test s.derivative_free === true
+        @test SciMLBase.alg_spec(CMAEvolutionStrategyOpt()) == s
+    end
 end

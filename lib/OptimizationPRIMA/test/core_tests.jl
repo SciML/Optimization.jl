@@ -80,18 +80,20 @@ import SciMLBase
     @test 10 * sol.objective < l1
 end
 
-@testset "alg_spec" begin
-    for (T, expected_id) in (
-            (UOBYQA, :prima_uobyqa),
-            (NEWUOA, :prima_newuoa),
-            (BOBYQA, :prima_bobyqa),
-            (LINCOA, :prima_lincoa),
-            (COBYLA, :prima_cobyla),
-        )
-        s = SciMLBase.alg_spec(T)
-        @test s isa SciMLBase.OptimizationAlgSpec
-        @test s.id === expected_id
-        @test s.derivative_free === true
-        @test SciMLBase.alg_spec(T()) == s
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        for (T, expected_id) in (
+                (UOBYQA, :prima_uobyqa),
+                (NEWUOA, :prima_newuoa),
+                (BOBYQA, :prima_bobyqa),
+                (LINCOA, :prima_lincoa),
+                (COBYLA, :prima_cobyla),
+            )
+            s = SciMLBase.alg_spec(T)
+            @test s isa SciMLBase.OptimizationAlgSpec
+            @test s.id === expected_id
+            @test s.derivative_free === true
+            @test SciMLBase.alg_spec(T()) == s
+        end
     end
 end

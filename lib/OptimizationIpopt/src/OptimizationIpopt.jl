@@ -442,6 +442,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: IpoptOptimiz
     )
 end
 
-include("alg_specs.jl")
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
+end
 
 end # OptimizationIpopt

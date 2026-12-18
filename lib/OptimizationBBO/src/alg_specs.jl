@@ -10,7 +10,7 @@ const _BBO_RECOMMENDED = Set(
 )
 
 const _BBO_METHOD_TRAITS = Dict{Symbol, Tuple{Tuple{Vararg{Symbol}}, Bool}}(
-    :generating_set_search => ((:direct_search,), false),
+    :generating_set_search => ((:direct_search,), true),
     :random_search => ((:random_search,), true),
     :probabilistic_descent => ((:direct_search,), true),
     :simultaneous_perturbation_stochastic_approximation => ((:stochastic_approximation,), true),

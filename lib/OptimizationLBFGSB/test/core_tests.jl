@@ -108,10 +108,12 @@ import SciMLBase
     end
 end
 
-@testset "alg_spec" begin
-    s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
-    @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
-    @test s.id === :lbfgsb
-    @test s.provider === :lbfgsb
-    @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :lbfgsb
+        @test s.provider === :lbfgsb
+        @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
+    end
 end
