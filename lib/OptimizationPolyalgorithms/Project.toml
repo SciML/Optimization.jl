@@ -23,12 +23,12 @@ OptimizationOptimJL = {path = "../OptimizationOptimJL"}
 [compat]
 SciMLTesting = "2.8"
 ForwardDiff = "1"
-OptimizationBase = "5"
-OptimizationOptimisers = "0.3"
-OptimizationOptimJL = "0.4"
+OptimizationBase = "5.1"
+OptimizationOptimisers = "0.3.17"
+OptimizationOptimJL = "0.4.14"
 Pkg = "1"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 Test = "1.10"
 julia = "1.10"
 

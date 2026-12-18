@@ -19,9 +19,9 @@ OptimizationOptimJL = {path = "../OptimizationOptimJL"}
 OptimizationOptimisers = {path = "../OptimizationOptimisers"}
 
 [compat]
-ADTypes = "1.19"
+ADTypes = "1.22"
 CommonSolve = "0.2"
-DifferentiationInterface = "0.7"
+DifferentiationInterface = "0.7.18"
 Enzyme = "0.13.204"
 EnzymeCore = "0.8.21"
 ForwardDiff = "1"
@@ -33,7 +33,7 @@ OptimizationOptimisers = "0.3.23"
 Pkg = "1"
 Reactant = "0.2.287"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SciMLTesting = "2.8"
 Test = "1.10"
 julia = "1.10"
