@@ -17,7 +17,7 @@ Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 [compat]
 Clarabel = "0.11.1"
 LinearAlgebra = "1.10"
-MathOptInterface = "1.45"
+MathOptInterface = "1.51"
 Reexport = "1.2"
 SciMLBase = "3.36"
 SparseArrays = "1.10"
