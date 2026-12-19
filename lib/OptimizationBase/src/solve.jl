@@ -48,6 +48,11 @@ When supported by `alg`, `callback` is called after an optimization step as
 `callback(state, objective)`. `state` is an `OptimizationState`, and returning
 `true` stops the optimization. The default callback returns `false`.
 
+# Saving states
+
+`save_state(state)` is saved at every callback call, or every `save_every`-th call. Read
+the values with [`state_trajectory`](@ref). Returned arrays are copied.
+
 # Examples
 
 ```julia
@@ -133,6 +138,8 @@ function _check_opt_alg(prob::SciMLBase.OptimizationProblem, alg; kwargs...)
     end
     !allowscallback(alg) && !(get(kwargs, :callback, DEFAULT_CALLBACK) isa NullCallback) &&
         throw(IncompatibleOptimizerError("The algorithm $(typeof(alg)) does not support callbacks, remove the `callback` keyword argument from the `solve` call."))
+    !allowscallback(alg) && _requests_state_saving(kwargs) &&
+        throw(IncompatibleOptimizerError("The algorithm $(typeof(alg)) does not support callbacks, so it cannot save states. Remove the `save_state` keyword argument from the `solve` call."))
     requiresgradient(alg) &&
         !(prob.f isa SciMLBase.AbstractOptimizationFunction) &&
         throw(IncompatibleOptimizerError("The algorithm $(typeof(alg)) requires gradients, hence use `OptimizationFunction` to generate them with an automatic differentiation backend e.g. `OptimizationFunction(f, AutoForwardDiff())` or pass it in with `grad` kwarg."))
@@ -219,6 +226,8 @@ function init(
     end
     _check_opt_alg(prob::SciMLBase.OptimizationProblem, alg; kwargs...)
     cache = __init(prob, alg, args...; prob.kwargs..., kwargs...)
+    save_state = get(kwargs, :save_state, get(prob.kwargs, :save_state, nothing))
+    save_state === nothing || _saves_state(cache) || _throw_state_saving_unsupported(alg)
     return cache
 end
 
@@ -250,6 +259,7 @@ sol = solve!(cache)
 ```
 """
 function solve!(cache::SciMLBase.AbstractOptimizationCache)::SciMLBase.AbstractOptimizationSolution
+    _reset_state_saving!(cache)
     return __solve(cache)
 end
 
@@ -302,6 +312,7 @@ function solve_call(
             throw(SciMLBase.NonConcreteEltypeError(eltype(_prob.u0)))
         end
         _check_opt_alg(_prob, alg; kwargs...)
+        _requests_state_saving(kwargs) && _throw_state_saving_unsupported(alg)
         __solve(_prob, alg, args...; kwargs...)
     end
 end
