@@ -118,7 +118,7 @@ using Random
             end
 
             mof_1 = MultiObjectiveOptimizationFunction(multi_obj_func_1)
-            prob_1 = OptimizationBase.OptimizationProblem(mof_1, u0; lb = lb, ub = ub)
+            prob_1 = OptimizationBase.OptimizationProblem(mof_1, u0; lb, ub)
             Random.seed!(1234)
             sol_1 = solve(
                 prob_1, opt, NumDimensions = 2,
@@ -150,7 +150,7 @@ using Random
             end
 
             mof_1 = MultiObjectiveOptimizationFunction(multi_obj_func_1)
-            prob_1 = OptimizationBase.OptimizationProblem(mof_1, u0; lb = lb, ub = ub)
+            prob_1 = OptimizationBase.OptimizationProblem(mof_1, u0; lb, ub)
             Random.seed!(1234)
             sol_1 = solve(
                 prob_1, opt, NumDimensions = 2,
@@ -179,7 +179,7 @@ using Random
             end
 
             mof_2 = MultiObjectiveOptimizationFunction(multi_obj_func_2)
-            prob_2 = OptimizationBase.OptimizationProblem(mof_2, u0; lb = lb, ub = ub)
+            prob_2 = OptimizationBase.OptimizationProblem(mof_2, u0; lb, ub)
             Random.seed!(1234)
             sol_2 = solve(
                 prob_2, opt, NumDimensions = 2,
@@ -202,7 +202,7 @@ using Random
             end
 
             mof_3 = MultiObjectiveOptimizationFunction(multi_obj_func_3)
-            prob_3 = OptimizationBase.OptimizationProblem(mof_3, u0; lb = lb, ub = ub)
+            prob_3 = OptimizationBase.OptimizationProblem(mof_3, u0; lb, ub)
             Random.seed!(1234)
             sol_3 = solve(
                 prob_3, opt, NumDimensions = 2,
@@ -214,5 +214,24 @@ using Random
             @test sol_3.objective == multi_obj_func_3(sol_3.u, nothing)
             @test sol_3.objective[2] ≈ 1 - sqrt(sol_3.objective[1]) atol = 1.0e-3
         end
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :bbo_adaptive_de_rand_1_bin
+        @test s.families == (:evolutionary,)
+        @test s.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin()) == s
+
+        s_gss = OptimizationBase.SciMLBase.alg_spec(BBO_generating_set_search)
+        @test s_gss.families == (:direct_search,)
+        @test s_gss.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_random_search).families == (:random_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_probabilistic_descent).families == (:direct_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_simultaneous_perturbation_stochastic_approximation).families ==
+            (:stochastic_approximation,)
     end
 end

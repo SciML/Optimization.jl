@@ -25,14 +25,15 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, MockSolver(), prob.u0, prob.f.f(prob.u0, prob.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
 function reset_mock!()
     _mock_ncalls[] = 0
     _mock_kwargs[] = (;)
-    return _mock_u0[] = Float64[]
+    _mock_u0[] = Float64[]
+    return
 end
 
 # Helper: build a simple unconstrained problem
@@ -183,7 +184,7 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, cache.opt, u, cache.f.f(u, cache.reinit_cache.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 
@@ -199,7 +200,7 @@ function OptimizationBase.__solve(
     return SciMLBase.build_solution(
         cache, MockAlgWithCons(), prob.u0, prob.f.f(prob.u0, prob.p);
         retcode = ReturnCode.Success,
-        stats = stats
+        stats
     )
 end
 

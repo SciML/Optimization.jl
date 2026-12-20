@@ -13,3 +13,7 @@ jobs:
     name: "Documentation"
     uses: "SciML/.github/.github/workflows/documentation.yml@v1"
     secrets: "inherit"
+    with:
+      # The docs run OptimizationPRIMA, and libprima 0.7.1 does not load on glibc 2.41
+      # and later. Ubuntu 24.04 has glibc 2.39.
+      os: "ubuntu-24.04"
