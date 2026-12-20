@@ -629,8 +629,8 @@ function _instantiate_function(
     elseif f.cons_j !== nothing
         _user_cons_jvp(f, x, p, num_cons)
     elseif _ad_jac_jvp
-        let ad_cons_jac = ad_cons_jac, num_cons = num_cons
-            (θ, v) -> _oop_jvp_through_jacobian(ad_cons_jac(θ), v, num_cons)
+        let ad_cons_jac = ad_cons_jac, num_cons = num_cons, out = _oop_cons_shape(f, x, p)
+            (θ, v) -> _oop_jvp_through_jacobian(ad_cons_jac(θ), v, num_cons, out)
         end
     else
         prep_pushforward = prepare_pushforward(

@@ -467,6 +467,7 @@ function OptimizationBase.instantiate_function(
         cons_vjp_seed = zeros(eltype(x), num_cons)
 
         function cons_vjp!(res, θ, v)
+            _check_cons_seed(cons_vjp_seed, v)
             Enzyme.make_zero!(res)
             Enzyme.make_zero!(cons_vjp_res)
             copyto!(cons_vjp_seed, v)
@@ -615,6 +616,17 @@ end
 # In-place form of an out-of-place constraint function, so that Enzyme differentiates into an
 # output buffer: reverse mode seeds it, and forward mode gives its tangent. A constraint that
 # returns a constant, such as `p`, then has a zero tangent instead of an alias of the constant.
+# A constraint VJP takes one seed entry per constraint.
+function _check_cons_seed(seed, v)
+    length(v) == length(seed) || throw(
+        DimensionMismatch(
+            "the constraint VJP seed has length $(length(v)), expected one entry per " *
+                "constraint ($(length(seed)))"
+        )
+    )
+    return nothing
+end
+
 function _oop_cons!(res, cons, θ, p)
     copyto!(res, cons(θ, p))
     return nothing
@@ -825,12 +837,14 @@ function OptimizationBase.instantiate_function(
     elseif cons_vjp == true && cons !== nothing && f.cons_j !== nothing
         cons_vjp! = OptimizationBase._user_cons_vjp(f, x, p, num_cons)
     elseif cons_vjp == true && cons !== nothing
-        res_vjp = zeros(eltype(x), size(x))
+        # The shadow of `θ` matches its type, which `Duplicated` requires (e.g. a `ComponentVector`).
+        res_vjp = Enzyme.make_zero(x)
         cons_vjp_res = zeros(eltype(x), num_cons)
         # Reverse mode consumes (zeroes) the output seed, so seed a copy of `v`.
         cons_vjp_seed = zeros(eltype(x), num_cons)
 
         function cons_vjp!(θ, v)
+            _check_cons_seed(cons_vjp_seed, v)
             Enzyme.make_zero!(res_vjp)
             Enzyme.make_zero!(cons_vjp_res)
             copyto!(cons_vjp_seed, v)

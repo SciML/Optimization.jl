@@ -1,6 +1,6 @@
 using OptimizationBase, Test, DifferentiationInterface, LinearAlgebra, SparseArrays, Symbolics
 using ADTypes, ForwardDiff, Zygote, ReverseDiff, FiniteDiff, Tracker
-using ModelingToolkit, Enzyme, Random, ComponentArrays, JLArrays
+using ModelingToolkit, Enzyme, Random, ComponentArrays, JLArrays, OffsetArrays
 import SciMLBase
 
 x0 = zeros(2)
@@ -1018,6 +1018,19 @@ end
     @test Jv == user_J * [0.5, 0.5]
 end
 
+@testset "AutoEnzyme in-place cons_vjp checks the seed length" begin
+    cons2! = (res, x, p) -> (res .= [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]])
+    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoEnzyme(), cons = cons2!)
+    optprob = OptimizationBase.instantiate_function(
+        optf, x0, OptimizationBase.AutoEnzyme(), nothing, 2, cons_vjp = true
+    )
+    vJ = zeros(2)
+    @test_throws DimensionMismatch optprob.cons_vjp(vJ, [1.0, 2.0], [1.0])
+    @test_throws DimensionMismatch optprob.cons_vjp(vJ, [1.0, 2.0], [1.0, 2.0, 3.0])
+    optprob.cons_vjp(vJ, [1.0, 2.0], [1.0, 0.0])
+    @test vJ ≈ [2.0, 4.0]
+end
+
 @testset "AutoEnzyme constraint products" begin
     @test Base.get_extension(OptimizationBase, :OptimizationEnzymeExt) !== nothing
 
@@ -1044,6 +1057,29 @@ end
         # each call returns a new array
         optprob.cons_vjp(2θ, w)
         @test vjp ≈ jac_rect(θ, p)' * w
+        jvp = optprob.cons_jvp(θ, v)
+        jvp2 = optprob.cons_jvp(2θ, 2v)
+        @test jvp ≈ jac_rect(θ, p) * v
+        @test jvp2 ≈ jac_rect(2θ, p) * 2v
+        @test jvp !== jvp2
+
+        # one seed entry per constraint; a valid call afterwards still works
+        @test_throws DimensionMismatch optprob.cons_vjp(θ, [1.0])
+        @test_throws DimensionMismatch optprob.cons_vjp(θ, [1.0, 2.0, 3.0, 4.0])
+        @test optprob.cons_vjp(θ, w) ≈ jac_rect(θ, p)' * w
+
+        # the VJP keeps the decision's container
+        θc = ComponentVector(a = 0.5, b = -1.5)
+        optprob = OptimizationBase.instantiate_function(
+            optf, θc, ad, p, 3; cons_vjp = true, cons_jvp = true
+        )
+        vjpc = optprob.cons_vjp(θc, w)
+        @test vjpc isa ComponentVector
+        @test collect(vjpc) ≈ jac_rect(θ, p)' * w
+        @test vjpc.a ≈ (jac_rect(θ, p)' * w)[1]
+        vjpc2 = optprob.cons_vjp(2θc, w)
+        @test collect(vjpc2) ≈ jac_rect(2θ, p)' * w
+        @test collect(vjpc) ≈ jac_rect(θ, p)' * w
 
         # A constraint that returns `p` has zero products, not an alias of `p`
         p_cons = [3.0, -2.0]
@@ -1135,6 +1171,47 @@ end
     )
     X = [1.0 0.0; 2.0 -1.0]
     @test optprob.cons_jvp(zeros(2, 2), X) ≈ [sum(X), X[1, 2]]
+end
+
+@testset "out-of-place products through a user cons_j keep the solver's shapes" begin
+    obj = (x, p) -> sum(abs2, x)
+    @testset "$name" for (name, ad) in (
+            ("dense", AutoForwardDiff()), ("sparse", AutoSparse(AutoForwardDiff())),
+        )
+        # A vector decision with custom axes: the VJP keeps them
+        θ = OffsetArray([1.0, 2.0, 3.0], 0:2)
+        w = 3θ
+        optf = OptimizationFunction{false}(
+            obj, ad; cons = (x, p) -> 2x, cons_j = (x, p) -> 2I
+        )
+        optprob = OptimizationBase.instantiate_function(
+            optf, θ, ad, nothing, 3; cons_vjp = true, cons_jvp = true
+        )
+        vjp = optprob.cons_vjp(θ, w)
+        @test axes(vjp) == axes(θ)
+        dest = zero(θ)
+        dest .+= vjp
+        @test dest == 2w
+        jvp = optprob.cons_jvp(θ, w)
+        @test axes(jvp) == axes(θ)
+        @test jvp == 2w
+
+        # A matrix decision: the JVP has the shape of the constraint's value
+        X = [1.0 0.0; 2.0 -1.0]
+        V = [4.0 3.0; 2.0 1.0]
+        for cons in ((x, p) -> 2x, (x, p) -> vec(2x))
+            optf = OptimizationFunction{false}(obj, ad; cons = cons, cons_j = (x, p) -> 2I)
+            optprob = OptimizationBase.instantiate_function(
+                optf, X, ad, nothing, 4; cons_vjp = true, cons_jvp = true
+            )
+            jvp = optprob.cons_jvp(X, V)
+            @test jvp == (cons(X + V, nothing) - cons(X - V, nothing)) / 2
+            dest = zero(cons(X, nothing))
+            dest .+= jvp
+            @test dest == jvp
+            @test optprob.cons_vjp(X, cons(V, nothing) / 2) == 2V
+        end
+    end
 end
 
 @testset "OOP" begin
