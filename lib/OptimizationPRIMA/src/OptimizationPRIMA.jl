@@ -2,6 +2,7 @@ module OptimizationPRIMA
 
 using OptimizationBase, SciMLBase, Reexport
 @reexport using PRIMA
+import PRIMA_jll
 
 abstract type PRIMASolvers end
 
@@ -247,6 +248,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PRIMASolvers
         inf.fx; retcode,
         stats, original = inf
     )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
 end
 
 end

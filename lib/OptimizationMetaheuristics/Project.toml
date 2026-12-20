@@ -1,7 +1,7 @@
 name = "OptimizationMetaheuristics"
 uuid = "3aafef2f-86ae-4776-b337-85a36adf0b55"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
-version = "0.3.15"
+version = "0.3.16"
 [deps]
 Metaheuristics = "bcdb8e00-2c21-11e9-3065-2b553b22f898"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
@@ -25,7 +25,7 @@ OptimizationBase = "5.5.0"
 Pkg = "1"
 Random = "1.10"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SciMLLogging = "2"
 SciMLTesting = "2.8"
 Test = "1.10"
