@@ -216,3 +216,22 @@ using Random
         end
     end
 end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :bbo_adaptive_de_rand_1_bin
+        @test s.families == (:evolutionary,)
+        @test s.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin()) == s
+
+        s_gss = OptimizationBase.SciMLBase.alg_spec(BBO_generating_set_search)
+        @test s_gss.families == (:direct_search,)
+        @test s_gss.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_random_search).families == (:random_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_probabilistic_descent).families == (:direct_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_simultaneous_perturbation_stochastic_approximation).families ==
+            (:stochastic_approximation,)
+    end
+end
