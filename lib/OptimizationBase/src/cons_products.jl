@@ -66,29 +66,32 @@ end
 _jac_matrix(J, num_cons) = J
 _jac_matrix(J::AbstractVector, num_cons) = num_cons == 1 ? reshape(J, 1, :) : reshape(J, :, 1)
 
-# Out-of-place `Jᵀv` in the shape of `θ`. For a vector `θ` the product already has that shape,
-# and returning it as is keeps axes an operator such as `I` preserves (e.g. an `OffsetVector`).
-function _oop_vjp_through_jacobian(J, θ::AbstractVector, v, num_cons)
-    return transpose(_jac_matrix(J, num_cons)) * v
-end
+# A materialized Jacobian takes a seed or tangent flattened. An operator such as `I` acts on it in
+# its own shape, which keeps its axes (e.g. an `OffsetArray`).
+_jac_input(J::AbstractArray, v) = vec(v)
+_jac_input(J, v) = v
+
+# Out-of-place `Jᵀv`, with the axes of `θ`. A product that already has them is returned as is.
 function _oop_vjp_through_jacobian(J, θ, v, num_cons)
-    return reshape(transpose(_jac_matrix(J, num_cons)) * v, size(θ))
+    return _decision_shaped(transpose(_jac_matrix(J, num_cons)) * _jac_input(J, v), θ)
 end
+_decision_shaped(r, θ::AbstractVector) = r
+_decision_shaped(r, θ) = axes(r) == axes(θ) ? r : reshape(r, axes(θ))
 
-# Out-of-place `Jv` for a `v` in the shape of `θ`, in the shape `out` of the constraint value.
-# `out === nothing` when the product needs no reshaping (a vector decision).
-_oop_jvp_through_jacobian(J, v, num_cons, out = nothing) = _cons_shaped(
-    _jac_matrix(J, num_cons) * vec(v), out
-)
-_cons_shaped(r, ::Nothing) = r
-_cons_shaped(r, out) = size(r) == out ? r : reshape(r, out)
+# Out-of-place `Jv` for a `v` in the shape of `θ`, with the axes `out` of the constraint's value
+# (`nothing` for a vector-valued constraint). A product that already has them is returned as is.
+function _oop_jvp_through_jacobian(J, v, num_cons, out = nothing)
+    return _cons_shaped(_jac_matrix(J, num_cons) * _jac_input(J, v), out)
+end
+_cons_shaped(r, ::Nothing) = r isa AbstractVector ? r : vec(r)
+_cons_shaped(r, out) = axes(r) == out ? r : reshape(r, out)
 
-# The shape of an out-of-place constraint's value, recorded once when the products are built.
-# Only a non-vector decision needs it: its `Jv` is computed flattened, while the constraint may
-# return a matrix (e.g. `cons = (x, p) -> 2x`) or a vector.
+# The axes of an out-of-place constraint's value when it is not a vector (e.g.
+# `cons = (x, p) -> 2x` for a matrix decision), recorded once when the products are built.
 function _oop_cons_shape(f, x, p)
-    (x isa AbstractVector || f.cons === nothing) && return nothing
-    return size(f.cons(x, p))
+    f.cons === nothing && return nothing
+    c = f.cons(x, p)
+    return c isa AbstractVector ? nothing : axes(c)
 end
 
 # In-place `res = Jᵀv` / `res = Jv` through a materialized Jacobian, `jac!(J, θ)` filling `J`.
