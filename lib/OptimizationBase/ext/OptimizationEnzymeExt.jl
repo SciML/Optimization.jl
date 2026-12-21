@@ -871,8 +871,6 @@ function OptimizationBase.instantiate_function(
     elseif cons_jvp == true && cons !== nothing
         cons_jvp_res = zeros(eltype(x), num_cons)
         cons_jvp_tangent = zeros(eltype(x), num_cons)
-        # The constraint is differentiated into a flat buffer; the result takes its value's shape.
-        cons_jvp_out = OptimizationBase._oop_cons_shape(f, x, p)
 
         function cons_jvp!(θ, v)
             Enzyme.make_zero!(cons_jvp_tangent)
@@ -885,7 +883,7 @@ function OptimizationBase.instantiate_function(
                 Duplicated(θ, v),
                 Const(p)
             )
-            return OptimizationBase._cons_shaped(copy(cons_jvp_tangent), cons_jvp_out)
+            return copy(cons_jvp_tangent)
         end
     else
         cons_jvp! = nothing

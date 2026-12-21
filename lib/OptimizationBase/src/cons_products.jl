@@ -61,49 +61,18 @@ end
     return T === eltype(Jbuf) ? Jbuf : similar(Jbuf, T)
 end
 
-# The constraint Jacobian as a `num_cons × length(θ)` operator. A single constraint's Jacobian
-# may be stored as a vector, its one row; other operators (matrices, `I`, ...) are used as is.
+# The constraint Jacobian as an operator with one row per constraint. A single constraint's
+# Jacobian may be stored as a vector, its one row; other operators are used as they are.
 _jac_matrix(J, num_cons) = J
 _jac_matrix(J::AbstractVector, num_cons) = num_cons == 1 ? reshape(J, 1, :) : reshape(J, :, 1)
 
-# A materialized Jacobian takes a seed or tangent flattened. An operator such as `I` acts on it in
-# its own shape, which keeps its axes (e.g. an `OffsetArray`).
-_jac_input(J::AbstractArray, v) = vec(v)
-_jac_input(J, v) = v
-
-# Out-of-place `Jᵀv`, with the axes of `θ`. A product that already has them is returned as is.
-function _oop_vjp_through_jacobian(J, θ, v, num_cons)
-    return _decision_shaped(transpose(_jac_matrix(J, num_cons)) * _jac_input(J, v), θ)
-end
-_decision_shaped(r, θ::AbstractVector) = r
-_decision_shaped(r, θ) = axes(r) == axes(θ) ? r : reshape(r, axes(θ))
-
-# Out-of-place `Jv` for a `v` in the shape of `θ`, with the axes `out` of the constraint's value
-# (`nothing` for a vector-valued constraint). A product that already has them is returned as is.
-function _oop_jvp_through_jacobian(J, v, num_cons, out = nothing)
-    return _cons_shaped(_jac_matrix(J, num_cons) * _jac_input(J, v), out)
-end
-_cons_shaped(r, ::Nothing) = r isa AbstractVector ? r : vec(r)
-_cons_shaped(r, out) = axes(r) == out ? r : reshape(r, out)
-
-# The axes of an out-of-place constraint's value when it is not a vector (e.g.
-# `cons = (x, p) -> 2x` for a matrix decision), recorded once when the products are built.
-function _oop_cons_shape(f, x, p)
-    f.cons === nothing && return nothing
-    c = f.cons(x, p)
-    return c isa AbstractVector ? nothing : axes(c)
-end
-
 # In-place `res = Jᵀv` / `res = Jv` through a materialized Jacobian, `jac!(J, θ)` filling `J`.
-# `res` (for `Jᵀv`) and `v` (for `Jv`) have the shape of `θ`, which may be an array of any
-# shape; the products use them flattened.
 function _cons_vjp_through_jacobian(jac!, Jbuf)
     return let jac! = jac!, Jbuf = Jbuf
         function (res, θ, v)
             J = _jac_buffer(Jbuf, θ)
             jac!(J, θ)
-            mul!(vec(res), transpose(_jac_matrix(J, length(v))), v)
-            return res
+            return mul!(res, transpose(_jac_matrix(J, length(v))), v)
         end
     end
 end
@@ -112,7 +81,7 @@ function _cons_jvp_through_jacobian(jac!, Jbuf)
         function (res, θ, v)
             J = _jac_buffer(Jbuf, θ)
             jac!(J, θ)
-            return mul!(res, _jac_matrix(J, length(res)), vec(v))
+            return mul!(res, _jac_matrix(J, length(res)), v)
         end
     end
 end
@@ -141,12 +110,11 @@ function _user_cons_jvp(f::OptimizationFunction{true}, x, p, num_cons)
 end
 function _user_cons_vjp(f::OptimizationFunction{false}, x, p, num_cons)
     return let f = f, p = p, num_cons = num_cons
-        (θ, v) -> _oop_vjp_through_jacobian(f.cons_j(θ, p), θ, v, num_cons)
+        (θ, v) -> transpose(_jac_matrix(f.cons_j(θ, p), num_cons)) * v
     end
 end
 function _user_cons_jvp(f::OptimizationFunction{false}, x, p, num_cons)
-    out = _oop_cons_shape(f, x, p)
-    return let f = f, p = p, num_cons = num_cons, out = out
-        (θ, v) -> _oop_jvp_through_jacobian(f.cons_j(θ, p), v, num_cons, out)
+    return let f = f, p = p, num_cons = num_cons
+        (θ, v) -> _jac_matrix(f.cons_j(θ, p), num_cons) * v
     end
 end

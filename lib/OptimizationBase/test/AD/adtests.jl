@@ -1,6 +1,6 @@
 using OptimizationBase, Test, DifferentiationInterface, LinearAlgebra, SparseArrays, Symbolics
 using ADTypes, ForwardDiff, Zygote, ReverseDiff, FiniteDiff, Tracker
-using ModelingToolkit, Enzyme, Random, ComponentArrays, JLArrays, OffsetArrays
+using ModelingToolkit, Enzyme, Random, ComponentArrays, JLArrays
 import SciMLBase
 
 x0 = zeros(2)
@@ -1119,32 +1119,6 @@ end
     @test optprob.cons_vjp(zeros(3), [-2.0]) == -2J1
     @test optprob.cons_jvp(zeros(3), [1.0, 1.0, 1.0]) == [sum(J1)]
 
-    # A user `cons_j` with a matrix-shaped decision variable
-    A = [1.0 2.0 3.0 4.0; -1.0 0.0 5.0 2.0]
-    X = [1.0 0.0; 2.0 -1.0]
-    optf = OptimizationFunction{true}(
-        (x, p) -> sum(abs2, x), AutoEnzyme();
-        cons = (res, x, p) -> (res .= A * vec(x); nothing), cons_j = (J, x, p) -> (J .= A; nothing)
-    )
-    optprob = OptimizationBase.instantiate_function(
-        optf, zeros(2, 2), AutoEnzyme(), nothing, 2; cons_vjp = true, cons_jvp = true
-    )
-    res = zeros(2, 2)
-    optprob.cons_vjp(res, zeros(2, 2), [1.0, -1.0])
-    @test res == reshape(A' * [1.0, -1.0], 2, 2)
-    res = zeros(2)
-    optprob.cons_jvp(res, zeros(2, 2), X)
-    @test res == A * vec(X)
-    optf = OptimizationFunction{false}(
-        (x, p) -> sum(abs2, x), AutoEnzyme();
-        cons = (x, p) -> A * vec(x), cons_j = (x, p) -> A
-    )
-    optprob = OptimizationBase.instantiate_function(
-        optf, zeros(2, 2), AutoEnzyme(), nothing, 2; cons_vjp = true, cons_jvp = true
-    )
-    @test optprob.cons_vjp(zeros(2, 2), [1.0, -1.0]) == reshape(A' * [1.0, -1.0], 2, 2)
-    @test optprob.cons_jvp(zeros(2, 2), X) == A * vec(X)
-
     # A user `cons_j` that is not an array
     optf = OptimizationFunction{false}(
         rosenbrock, AutoEnzyme(); cons = (x, p) -> copy(x), cons_j = (x, p) -> I
@@ -1154,107 +1128,6 @@ end
     )
     @test optprob.cons_vjp(zeros(2), [1.0, 2.0]) == [1.0, 2.0]
     @test optprob.cons_jvp(zeros(2), [1.0, 2.0]) == [1.0, 2.0]
-end
-
-@testset "out-of-place products through an AD Jacobian, matrix-shaped x" begin
-    # ForwardDiff builds `cons_vjp`, and ReverseDiff `cons_jvp`, from the Jacobian
-    cons = (x, p) -> [sum(x), x[1, 2]]
-    obj = (x, p) -> sum(abs2, x)
-    optf = OptimizationFunction{false}(obj, AutoForwardDiff(); cons = cons)
-    optprob = OptimizationBase.instantiate_function(
-        optf, zeros(2, 2), AutoForwardDiff(), nothing, 2; cons_vjp = true
-    )
-    @test optprob.cons_vjp(zeros(2, 2), [1.0, 2.0]) ≈ [1.0 3.0; 1.0 1.0]
-    optf = OptimizationFunction{false}(obj, AutoReverseDiff(); cons = cons)
-    optprob = OptimizationBase.instantiate_function(
-        optf, zeros(2, 2), AutoReverseDiff(), nothing, 2; cons_jvp = true
-    )
-    X = [1.0 0.0; 2.0 -1.0]
-    @test optprob.cons_jvp(zeros(2, 2), X) ≈ [sum(X), X[1, 2]]
-end
-
-@testset "out-of-place products through a user cons_j keep the solver's shapes" begin
-    obj = (x, p) -> sum(abs2, x)
-    @testset "$name" for (name, ad) in (
-            ("dense", AutoForwardDiff()), ("sparse", AutoSparse(AutoForwardDiff())),
-        )
-        # A vector decision with custom axes: the VJP keeps them
-        θ = OffsetArray([1.0, 2.0, 3.0], 0:2)
-        w = 3θ
-        optf = OptimizationFunction{false}(
-            obj, ad; cons = (x, p) -> 2x, cons_j = (x, p) -> 2I
-        )
-        optprob = OptimizationBase.instantiate_function(
-            optf, θ, ad, nothing, 3; cons_vjp = true, cons_jvp = true
-        )
-        vjp = optprob.cons_vjp(θ, w)
-        @test axes(vjp) == axes(θ)
-        dest = zero(θ)
-        dest .+= vjp
-        @test dest == 2w
-        jvp = optprob.cons_jvp(θ, w)
-        @test axes(jvp) == axes(θ)
-        @test jvp == 2w
-
-        # A matrix decision: the JVP has the shape of the constraint's value
-        X = [1.0 0.0; 2.0 -1.0]
-        V = [4.0 3.0; 2.0 1.0]
-        for cons in ((x, p) -> 2x, (x, p) -> vec(2x))
-            optf = OptimizationFunction{false}(obj, ad; cons = cons, cons_j = (x, p) -> 2I)
-            optprob = OptimizationBase.instantiate_function(
-                optf, X, ad, nothing, 4; cons_vjp = true, cons_jvp = true
-            )
-            jvp = optprob.cons_jvp(X, V)
-            @test jvp == (cons(X + V, nothing) - cons(X - V, nothing)) / 2
-            dest = zero(cons(X, nothing))
-            dest .+= jvp
-            @test dest == jvp
-            @test optprob.cons_vjp(X, cons(V, nothing) / 2) == 2V
-        end
-
-        # A zero-indexed matrix decision: both products keep its axes
-        X0 = OffsetArray([1.0 2.0; 3.0 4.0], 0:1, 0:1)
-        optf = OptimizationFunction{false}(
-            obj, ad; cons = (x, p) -> 2x, cons_j = (x, p) -> 2I
-        )
-        optprob = OptimizationBase.instantiate_function(
-            optf, X0, ad, nothing, 4; cons_vjp = true, cons_jvp = true
-        )
-        for product in (optprob.cons_jvp, optprob.cons_vjp)
-            r = product(X0, 3X0)
-            @test axes(r) == axes(X0)
-            dest = zero(X0)
-            dest .+= r
-            @test dest == 6X0
-        end
-
-        # A materialized Jacobian of a matrix-valued constraint: a matrix-shaped seed gives the
-        # same VJP as the flat one, and the JVP has the constraint's shape
-        A = [1.0 2.0 0.0 1.0; 0.0 -1.0 3.0 0.0; 2.0 0.0 1.0 -1.0; 0.0 1.0 0.0 2.0]
-        optf = OptimizationFunction{false}(
-            obj, ad; cons = (x, p) -> reshape(A * vec(x), 2, 2), cons_j = (x, p) -> A
-        )
-        optprob = OptimizationBase.instantiate_function(
-            optf, X, ad, nothing, 4; cons_vjp = true, cons_jvp = true
-        )
-        @test optprob.cons_vjp(X, V) == optprob.cons_vjp(X, vec(V)) == reshape(A' * vec(V), 2, 2)
-        @test optprob.cons_jvp(X, V) == reshape(A * vec(V), 2, 2)
-    end
-end
-
-@testset "out-of-place Enzyme JVP of a matrix-valued constraint" begin
-    A = [1.0 2.0 0.0 1.0; 0.0 -1.0 3.0 0.0; 2.0 0.0 1.0 -1.0; 0.0 1.0 0.0 2.0]
-    cons = (x, p) -> reshape(A * vec(x), 2, 2)
-    V = [4.0 3.0; 2.0 1.0]
-    for X in ([1.0 0.0; 2.0 -1.0], [1.0, 2.0, 0.0, -1.0])
-        optf = OptimizationFunction{false}((x, p) -> sum(abs2, x), AutoEnzyme(); cons = cons)
-        optprob = OptimizationBase.instantiate_function(
-            optf, X, AutoEnzyme(), nothing, 4; cons_vjp = true, cons_jvp = true
-        )
-        v = reshape(V, size(X))
-        @test optprob.cons_jvp(X, v) ≈ reshape(A * vec(V), 2, 2)
-        @test vec(optprob.cons_vjp(X, V)) ≈ A' * vec(V)
-    end
 end
 
 @testset "OOP" begin
