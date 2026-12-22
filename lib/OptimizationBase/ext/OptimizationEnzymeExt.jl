@@ -613,20 +613,19 @@ function OptimizationBase.instantiate_function(
     return OptimizationBase.instantiate_function(f, x, adtype, p, num_cons; kwargs...)
 end
 
-# In-place form of an out-of-place constraint function, so that Enzyme differentiates into an
-# output buffer: reverse mode seeds it, and forward mode gives its tangent. A constraint that
-# returns a constant, such as `p`, then has a zero tangent instead of an alias of the constant.
 # A constraint VJP takes one seed entry per constraint.
 function _check_cons_seed(seed, v)
     length(v) == length(seed) || throw(
         DimensionMismatch(
-            "the constraint VJP seed has length $(length(v)), expected one entry per " *
-                "constraint ($(length(seed)))"
+            lazy"the constraint VJP seed has length $(length(v)), expected one entry per constraint ($(length(seed)))"
         )
     )
     return nothing
 end
 
+# In-place form of an out-of-place constraint function, so that Enzyme differentiates into an
+# output buffer: reverse mode seeds it, and forward mode gives its tangent. A constraint that
+# returns a constant, such as `p`, then has a zero tangent instead of an alias of the constant.
 function _oop_cons!(res, cons, θ, p)
     copyto!(res, cons(θ, p))
     return nothing
