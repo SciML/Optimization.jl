@@ -163,6 +163,19 @@ function _copy_hessian_row!(dest, src, transfer_cache)
     return nothing
 end
 
+@noinline function _throw_dup_size(expected, actual)
+    throw(
+        DimensionMismatch("expected size $expected for Enzyme Duplicated, got $actual")
+    )
+end
+
+@inline function _check_duplicated_size(expected::Tuple, actual)
+    size(actual) == expected || _throw_dup_size(expected, size(actual))
+    return nothing
+end
+@inline _check_duplicated_size(expected, actual) =
+    _check_duplicated_size(size(expected), actual)
+
 # Function barriers: the closures in `instantiate_function` capture only the despecialized
 # `f` and `p` and pass the unwrapped ones here, so Enzyme differentiates the concrete
 # functions while the closure types stay problem-independent.
@@ -237,6 +250,8 @@ function OptimizationBase.instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    # Derivative caches keep the construction-time size even if the caller resizes `x`.
+    x_size = size(x)
     rmode = if adtype.mode isa Nothing
         Enzyme.Reverse
     else
@@ -253,6 +268,7 @@ function OptimizationBase.instantiate_function(
 
     if g == true && f.grad === nothing
         function grad(res, θ, p = p)
+            _check_duplicated_size(θ, res)
             Enzyme.make_zero!(res)
             # Function barrier so that we don't capture f.f and Enzyme compiles against the underlying objective
             return inner_grad(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
@@ -269,6 +285,7 @@ function OptimizationBase.instantiate_function(
         fg! = (res, θ, p = p) -> (f.grad(res, θ, p); f.f(θ, p))
     elseif fg == true && f.fg === nothing
         function fg!(res, θ, p = p)
+            _check_duplicated_size(θ, res)
             Enzyme.make_zero!(res)
             y = grad_with_primal!(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
             # The value comes back from a dynamic call when `f` is despecialized
@@ -310,6 +327,7 @@ function OptimizationBase.instantiate_function(
             }(undef, length(x))
 
         function hess(res, θ, p = p)
+            _check_duplicated_size(x_size, θ)
             for first_index in _batch_starts(second_order_vdθ, second_order_batch_width)
                 vdθ_batch = _cache_batch(
                     second_order_vdθ, first_index, second_order_batch_width
@@ -350,6 +368,8 @@ function OptimizationBase.instantiate_function(
             }(undef, length(x))
 
         function fgh!(G, H, θ, p = p)
+            _check_duplicated_size(x_size, θ)
+            _check_duplicated_size(θ, G)
             for first_index in _batch_starts(second_order_vdθ, second_order_batch_width)
                 vdθ_batch = _cache_batch(
                     second_order_vdθ, first_index, second_order_batch_width
@@ -388,6 +408,8 @@ function OptimizationBase.instantiate_function(
 
     if hv == true && f.hv === nothing
         function hv!(H, θ, v, p = p)
+            _check_duplicated_size(θ, H)
+            _check_duplicated_size(θ, v)
             dθ = zero(θ)
             Enzyme.make_zero!(H)
             return forward_over!(
@@ -429,8 +451,9 @@ function OptimizationBase.instantiate_function(
 
         # `let` to avoid capturing `Core.Box`es.
         cons_j! = let y = y, Jaccache = Jaccache, seeds = seeds, annot = annot,
-                fmode = fmode, p = p
+                fmode = fmode, p = p, x_size = x_size
             function (J, θ, p = p)
+                _check_duplicated_size(x_size, θ)
                 for jc in Jaccache
                     Enzyme.make_zero!(jc)
                 end
@@ -461,6 +484,8 @@ function OptimizationBase.instantiate_function(
         cons_vjp_seed = zeros(eltype(x), num_cons)
 
         function cons_vjp!(res, θ, v)
+            _check_duplicated_size(θ, res)
+            _check_duplicated_size(cons_vjp_seed, v)
             Enzyme.make_zero!(res)
             Enzyme.make_zero!(cons_vjp_res)
             copyto!(cons_vjp_seed, v)
@@ -481,6 +506,8 @@ function OptimizationBase.instantiate_function(
         cons_jvp_res = zeros(eltype(x), num_cons)
 
         function cons_jvp!(res, θ, v)
+            _check_duplicated_size(cons_jvp_res, res)
+            _check_duplicated_size(θ, v)
             Enzyme.make_zero!(res)
             Enzyme.make_zero!(cons_jvp_res)
 
@@ -501,6 +528,7 @@ function OptimizationBase.instantiate_function(
         cons_vdbθ = Tuple(zeros(eltype(x), length(x)) for i in eachindex(x))
 
         function cons_h!(res, θ)
+            _check_duplicated_size(cons_bθ, θ)
             for i in 1:num_cons
                 Enzyme.make_zero!(cons_bθ)
                 Enzyme.make_zero!.(cons_vdbθ)
@@ -540,6 +568,7 @@ function OptimizationBase.instantiate_function(
         end
 
         function fill_lag_hessian!(θ, σ, μ, p)
+            _check_duplicated_size(x_size, θ)
             lagrangian_hessian!(
                 θ, unwrapped_f(f.f), unwrapped_f(f.cons), unwrap_parameters(p), μ, σ,
                 fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ, lag_batch_width_value
@@ -613,6 +642,7 @@ function OptimizationBase.instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    x_size = size(x)
     rmode = if adtype.mode isa Nothing
         Enzyme.Reverse
     else
@@ -628,6 +658,7 @@ function OptimizationBase.instantiate_function(
     if g == true && f.grad === nothing
         res = zeros(eltype(x), size(x))
         function grad(θ, p = p)
+            _check_duplicated_size(x_size, θ)
             Enzyme.make_zero!(res)
             Enzyme.autodiff(
                 rmode,
@@ -651,6 +682,7 @@ function OptimizationBase.instantiate_function(
     elseif fg == true && f.fg === nothing
         res_fg = zeros(eltype(x), size(x))
         function fg!(θ, p = p)
+            _check_duplicated_size(x_size, θ)
             Enzyme.make_zero!(res_fg)
             y = Enzyme.autodiff(
                 WithPrimal(rmode),
@@ -676,6 +708,7 @@ function OptimizationBase.instantiate_function(
         batch_width_value = Val(batch_width)
 
         function hess(θ, p = p)
+            _check_duplicated_size(x_size, θ)
             local H = Matrix{eltype(θ)}(undef, length(θ), length(θ))
             for first_index in _batch_starts(vdθ, batch_width_value)
                 vdθ_batch = _cache_batch(vdθ, first_index, batch_width_value)
@@ -716,6 +749,7 @@ function OptimizationBase.instantiate_function(
         batch_width_value_fgh = Val(batch_width_fgh)
 
         function fgh!(θ, p = p)
+            _check_duplicated_size(x_size, θ)
             Enzyme.make_zero!(H_fgh)
             for first_index in _batch_starts(vdθ_fgh, batch_width_value_fgh)
                 vdθ_batch = _cache_batch(vdθ_fgh, first_index, batch_width_value_fgh)
@@ -752,6 +786,8 @@ function OptimizationBase.instantiate_function(
     if hv == true && f.hv === nothing
         H = zero(x)
         function hv!(θ, v, p = p)
+            _check_duplicated_size(x_size, θ)
+            _check_duplicated_size(θ, v)
             dθ = zero(θ)
             Enzyme.make_zero!(H)
             Enzyme.autodiff(
@@ -784,6 +820,7 @@ function OptimizationBase.instantiate_function(
         Jaccache = Tuple(zeros(eltype(x), num_cons) for i in 1:length(x))
 
         function cons_j!(θ)
+            _check_duplicated_size(x_size, θ)
             for i in eachindex(Jaccache)
                 Enzyme.make_zero!(Jaccache[i])
             end
@@ -809,6 +846,8 @@ function OptimizationBase.instantiate_function(
         cons_vjp_res = zeros(eltype(x), num_cons)
 
         function cons_vjp!(θ, v)
+            _check_duplicated_size(x_size, θ)
+            _check_duplicated_size(cons_vjp_res, v)
             Enzyme.make_zero!(res_vjp)
             Enzyme.make_zero!(cons_vjp_res)
 
@@ -833,6 +872,8 @@ function OptimizationBase.instantiate_function(
         cons_jvp_res = zeros(eltype(x), num_cons)
 
         function cons_jvp!(θ, v)
+            _check_duplicated_size(x_size, θ)
+            _check_duplicated_size(θ, v)
             Enzyme.make_zero!(res_jvp)
             Enzyme.make_zero!(cons_jvp_res)
 
@@ -857,6 +898,7 @@ function OptimizationBase.instantiate_function(
         cons_vdbθ = Tuple(zeros(eltype(x), length(x)) for i in eachindex(x))
 
         function cons_h!(θ)
+            _check_duplicated_size(cons_bθ, θ)
             return map(1:num_cons) do i
                 Enzyme.make_zero!(cons_bθ)
                 Enzyme.make_zero!.(cons_vdbθ)
@@ -895,6 +937,7 @@ function OptimizationBase.instantiate_function(
         end
 
         function lag_h!(θ, σ, μ, p = p)
+            _check_duplicated_size(x_size, θ)
             lag = x -> lagrangian_oop(x, f.f, f.cons, p, μ, σ)
             lag_hessian!(
                 θ, lag, fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ, lag_batch_width_value
