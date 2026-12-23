@@ -1,5 +1,9 @@
+# libprima 0.7.1 needs an executable stack, which glibc 2.41 and later refuse to
+# load. Ubuntu 24.04 has glibc 2.39.
 [Core]
 versions = ["lts", "1", "pre"]
+runner = "ubuntu-24.04"
 
 [QA]
 versions = ["lts", "1"]
+runner = "ubuntu-24.04"
