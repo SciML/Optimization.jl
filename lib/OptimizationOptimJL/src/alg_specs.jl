@@ -102,4 +102,6 @@ SciMLBase.alg_spec(::Type{<:Optim.IPNewton}) = SciMLBase.OptimizationAlgSpec(
     provider = :optim,
     families = (:interior_point,),
     coverage = :recommended,
+    tags = (:constrained_only,),
+    extra = (; requires_constraints = true),
 )
