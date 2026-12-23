@@ -20,7 +20,7 @@ ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
 
 [compat]
 SciMLTesting = "2.8"
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 ModelingToolkit = "11.32"
 OptimizationBase = "5.11"
 Pkg = "1"
@@ -28,7 +28,7 @@ PRIMA = "0.2.4"
 # PRIMA.jl 0.2 calls the libprima 0.7.1 C API and segfaults with 0.7.2
 PRIMA_jll = "=0.7.1"
 Reexport = "1.2"
-ReverseDiff = "1"
+ReverseDiff = "1.17"
 SafeTestsets = "0.1"
 SciMLBase = "3.21"
 Test = "1.10"
