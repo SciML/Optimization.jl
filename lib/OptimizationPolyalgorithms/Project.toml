@@ -22,7 +22,7 @@ OptimizationOptimJL = {path = "../OptimizationOptimJL"}
 
 [compat]
 SciMLTesting = "2.8"
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 OptimizationBase = "5.1"
 OptimizationOptimisers = "0.3.17"
 OptimizationOptimJL = "0.4.14"

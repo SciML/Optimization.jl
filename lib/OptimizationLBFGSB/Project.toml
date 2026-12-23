@@ -23,10 +23,10 @@ OptimizationBase = {path = "../OptimizationBase"}
 
 [compat]
 DocStringExtensions = "0.9.5"
-ForwardDiff = "1.0.1"
+ForwardDiff = "1.4"
 julia = "1.10"
 LBFGSB = "0.4.1"
-MLUtils = "0.4.8"
+MLUtils = "0.4.9"
 OptimizationBase = "5.5.0"
 Pkg = "1"
 SafeTestsets = "0.1"
