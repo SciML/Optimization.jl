@@ -57,7 +57,7 @@ import SciMLBase
         optf, initpars, (x0, y0), lcons = [-Inf], ucons = [0.5],
         lb = [-10.0, -10.0, -10.0, -10.0, -10.0], ub = [10.0, 10.0, 10.0, 10.0, 10.0]
     )
-    opt1 = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 1000, callback = callback)
+    opt1 = solve(prob, OptimizationLBFGSB.LBFGSB(); maxiters = 1000, callback)
     @test opt1.objective < l0
 
     # Test for issue #1094: LBFGSB should return Failure when encountering Inf/NaN
@@ -105,5 +105,15 @@ import SciMLBase
         src = only(code_typed(SciMLBase.__solve, (typeof(cache_box),)))[1]
         nboxes = count(t -> t === Core.Box, something(src.ssavaluetypes, []))
         @test nboxes == 0
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :lbfgsb
+        @test s.provider === :lbfgsb
+        @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
     end
 end

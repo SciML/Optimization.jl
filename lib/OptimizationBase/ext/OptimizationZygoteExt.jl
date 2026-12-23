@@ -31,6 +31,23 @@ function OptimizationBase.instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return OptimizationBase._instantiate_requested(
+        _instantiate_function, f, x, adtype, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{true}, x,
+        adtype::Union{
+            ADTypes.AutoZygote,
+            DifferentiationInterface.SecondOrder{
+                <:ADTypes.AbstractADType, <:ADTypes.AutoZygote,
+            },
+        },
+        p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = OptimizationBase.generate_adtype(adtype)
 
     if g == true && f.grad === nothing
@@ -329,20 +346,20 @@ function OptimizationBase.instantiate_function(
 
     return OptimizationFunction{true}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         cons_vjp = cons_vjp!, cons_jvp = cons_jvp!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        lag_hess_prototype,
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
@@ -388,6 +405,25 @@ function OptimizationBase.instantiate_function(
         cons_j = false, cons_vjp = false, cons_jvp = false, cons_h = false,
         lag_h = false
     )
+    return OptimizationBase._instantiate_requested(
+        _instantiate_function, f, x, adtype, p, num_cons,
+        (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h)
+    )
+end
+
+function _instantiate_function(
+        f::OptimizationFunction{true}, x,
+        adtype::ADTypes.AutoSparse{
+            <:Union{
+                ADTypes.AutoZygote,
+                DifferentiationInterface.SecondOrder{
+                    <:ADTypes.AbstractADType, <:ADTypes.AutoZygote,
+                },
+            },
+        },
+        p, num_cons, ::Val{flags}
+    ) where {flags}
+    (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
     adtype, soadtype = OptimizationBase.generate_sparse_adtype(adtype)
 
     if g == true && f.grad === nothing
@@ -678,20 +714,20 @@ function OptimizationBase.instantiate_function(
     end
     return OptimizationFunction{true}(
         f.f, adtype;
-        grad = grad, fg = fg!, hess = hess, hv = hv!, fgh = fgh!,
-        cons = cons, cons_j = cons_j!, cons_h = cons_h!,
+        grad, fg = fg!, hess, hv = hv!, fgh = fgh!,
+        cons, cons_j = cons_j!, cons_h = cons_h!,
         hess_prototype = hess_sparsity,
         hess_colorvec = hess_colors,
-        cons_jac_prototype = cons_jac_prototype,
-        cons_jac_colorvec = cons_jac_colorvec,
+        cons_jac_prototype,
+        cons_jac_colorvec,
         cons_hess_prototype = conshess_sparsity,
         cons_hess_colorvec = conshess_colors,
         lag_h = lag_h!,
-        lag_hess_prototype = lag_hess_prototype,
+        lag_hess_prototype,
         lag_hess_colorvec = lag_hess_colors,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 

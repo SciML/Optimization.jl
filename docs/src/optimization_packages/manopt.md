@@ -100,7 +100,8 @@ opt = OptimizationManopt.GradientDescentOptimizer()
 optf = OptimizationFunction(rosenbrock, ADTypes.AutoZygote())
 
 prob = OptimizationProblem(
-    optf, x0, p; manifold = R2, stepsize = stepsize, maxiters = 25000)
+    optf, x0, p; manifold = R2, stepsize, maxiters = 25000
+)
 
 sol = OptimizationBase.solve(prob, opt)
 ```
@@ -123,8 +124,8 @@ data2 = [exp(M, q, σ * rand(M; vector_at = q)) for i in 1:m]
 f(x, p = nothing) = sum(distance(M, x, data2[i])^2 for i in 1:m)
 
 function closed_form_solution!(M::SymmetricPositiveDefinite, q, L, U, p, X)
-    # extract p^1/2 and p^{-1/2}
-    (p_sqrt_inv, p_sqrt) = Manifolds.spd_sqrt_and_sqrt_inv(p)
+    p_sqrt = sqrt(Symmetric(p))
+    p_sqrt_inv = inv(p_sqrt)
     # Compute D & Q
     e2 = eigen(p_sqrt_inv * X * p_sqrt_inv) # decompose Sk  = QDQ'
     D = Diagonal(1.0 .* (e2.values .< 0))
@@ -147,7 +148,8 @@ prob = OptimizationProblem(optf, U; manifold = M, maxiters = 5000)
 opt = OptimizationManopt.FrankWolfeOptimizer()
 sol = OptimizationBase.solve(
     prob, opt, sub_problem = (M, q, p, X) -> closed_form_solution!(M, q, L, U, p, X),
-    evaluation = Manopt.InplaceEvaluation())
+    evaluation = Manopt.InplaceEvaluation()
+)
 ```
 
 This example is based on the [example](https://juliamanifolds.github.io/ManoptExamples.jl/stable/examples/Riemannian-mean/) in the Manopt and [Weber and Sra'22](https://doi.org/10.1007/s10107-022-01840-5).
@@ -169,7 +171,7 @@ egrad(G, x, p = nothing) = (G .= -2 * A * x)
 
 optf = OptimizationFunction(cost, grad = egrad)
 x0 = rand(manifold)
-prob = OptimizationProblem(optf, x0, manifold = manifold, maxiters = 5000)
+prob = OptimizationProblem(optf, x0; manifold, maxiters = 5000)
 
 sol = solve(prob, GradientDescentOptimizer())
 ```

@@ -36,7 +36,7 @@ smodel = StatefulLuxLayer{true}(model, nothing, st)
 
 function callback(state, l)
     state.iter % 25 == 1 && @show "Iteration: $(state.iter), Loss: $l"
-    return l < 1e-1 ## Terminate if loss is small
+    return l < 1.0e-1 ## Terminate if loss is small
 end
 
 function loss(ps, data)
@@ -48,5 +48,5 @@ end
 optf = OptimizationFunction(loss, ADTypes.AutoZygote())
 prob = OptimizationProblem(optf, ps_ca, data)
 
-res = solve(prob, OptimizationSophia.Sophia(), callback = callback, epochs = 100)
+res = solve(prob, OptimizationSophia.Sophia(); callback, epochs = 100)
 ```

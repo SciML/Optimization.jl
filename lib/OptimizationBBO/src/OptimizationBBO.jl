@@ -136,7 +136,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
             opt_state = OptimizationBase.OptimizationState(;
                 iter = n_steps,
                 u = curr_u,
-                p = cache.p,
+                cache.p,
                 objective,
                 original = trace
             )
@@ -165,16 +165,18 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
         callback = cache.callback === OptimizationBase.DEFAULT_CALLBACK ?
             nothing : _cb,
         cache.solver_args...,
-        maxiters = maxiters,
-        maxtime = maxtime
+        maxiters,
+        maxtime
     )
 
     opt_setup = BlackBoxOptim.bbsetup(_loss; opt_args...)
 
-    if isnothing(cache.u0)
-        opt_res = BlackBoxOptim.bboptimize(opt_setup)
+    # RandomSearcher does not implement set_candidate! in BlackBoxOptim,
+    # so skip passing u0 (which bboptimize only uses to seed set_candidate!).
+    opt_res = if isnothing(cache.u0) || cache.opt.method === :random_search
+        BlackBoxOptim.bboptimize(opt_setup)
     else
-        opt_res = BlackBoxOptim.bboptimize(opt_setup, cache.u0)
+        BlackBoxOptim.bboptimize(opt_setup, cache.u0)
     end
 
     if cache.progress
@@ -185,7 +187,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
     # Use the improved convert function
     opt_ret = OptimizationBase.deduce_retcode(opt_res.stop_reason, cache.verbose)
     stats = OptimizationBase.OptimizationStats(;
-        iterations = opt_res.iterations,
+        opt_res.iterations,
         time = opt_res.elapsed_time,
         fevals = opt_res.f_calls
     )
@@ -195,8 +197,12 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
         BlackBoxOptim.best_fitness(opt_res);
         original = opt_res,
         retcode = opt_ret,
-        stats = stats
+        stats
     )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
 end
 
 end

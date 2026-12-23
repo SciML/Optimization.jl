@@ -11,14 +11,16 @@ l1 = rosenbrock(x0)
 
 function g!(G, x)
     G[1] = -2.0 * (1.0 - x[1]) - 400.0 * (x[2] - x[1]^2) * x[1]
-    return G[2] = 200.0 * (x[2] - x[1]^2)
+    G[2] = 200.0 * (x[2] - x[1]^2)
+    return
 end
 
 function h!(H, x)
     H[1, 1] = 2.0 - 400.0 * x[2] + 1200.0 * x[1]^2
     H[1, 2] = -400.0 * x[1]
     H[2, 1] = -400.0 * x[1]
-    return H[2, 2] = 200.0
+    H[2, 2] = 200.0
+    return
 end
 
 G1 = Array{Float64}(undef, 2)
@@ -30,7 +32,7 @@ g!(G1, x0)
 h!(H1, x0)
 
 cons = (res, x, p) -> (res[1] = x[1]^2 + x[2]^2; return nothing)
-optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoSymbolics(), cons = cons)
+optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoSymbolics(); cons)
 optprob = OptimizationBase.instantiate_function(
     optf, x0,
     OptimizationBase.AutoSymbolics(),
@@ -82,7 +84,7 @@ optprob.cons_h(H3, x0)
 @testset "one constraint tests" begin
     G2 = Array{Float64}(undef, 2)
     H2 = Array{Float64}(undef, 2, 2)
-    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoEnzyme(), cons = cons)
+    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoEnzyme(); cons)
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoEnzyme(),
         nothing, 1, g = true, h = true, hv = true,
@@ -103,8 +105,10 @@ optprob.cons_h(H3, x0)
     optprob.cons_j(J, [5.0, 3.0])
     @test J == [10.0, 6.0]
     vJ = Array{Float64}(undef, 2)
-    optprob.cons_vjp(vJ, [5.0, 3.0], [1.0])
+    v = [1.0]
+    optprob.cons_vjp(vJ, [5.0, 3.0], v)
     @test vJ == [10.0, 6.0]
+    @test v == [1.0]
     Jv = Array{Float64}(undef, 1)
     optprob.cons_jvp(Jv, [5.0, 3.0], [0.5, 0.5])
     @test Jv == [8.0]
@@ -158,7 +162,7 @@ optprob.cons_h(H3, x0)
     G2 = Array{Float64}(undef, 2)
     H2 = Array{Float64}(undef, 2, 2)
 
-    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoForwardDiff(), cons = cons)
+    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoForwardDiff(); cons)
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoForwardDiff(),
         nothing, 1, g = true, h = true, hv = true,
@@ -207,7 +211,7 @@ optprob.cons_h(H3, x0)
     G2 = Array{Float64}(undef, 2)
     H2 = Array{Float64}(undef, 2, 2)
 
-    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoReverseDiff(), cons = cons)
+    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoReverseDiff(); cons)
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoReverseDiff(),
         nothing, 1, g = true, h = true, hv = true,
@@ -246,7 +250,7 @@ optprob.cons_h(H3, x0)
     H2 = Array{Float64}(undef, 2, 2)
 
     optf = OptimizationFunction(
-        rosenbrock, OptimizationBase.AutoReverseDiff(; compile = true), cons = cons
+        rosenbrock, OptimizationBase.AutoReverseDiff(; compile = true); cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoReverseDiff(; compile = true),
@@ -286,7 +290,7 @@ optprob.cons_h(H3, x0)
     H2 = Array{Float64}(undef, 2, 2)
 
     optf = OptimizationFunction(
-        rosenbrock, AutoZygote(), cons = cons
+        rosenbrock, AutoZygote(); cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, AutoZygote(),
@@ -340,8 +344,8 @@ optprob.cons_h(H3, x0)
         rosenbrock,
         DifferentiationInterface.SecondOrder(
             ADTypes.AutoFiniteDiff(), ADTypes.AutoReverseDiff()
-        ),
-        cons = cons
+        );
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -994,12 +998,144 @@ end
     end
 end
 
+@testset "AutoEnzyme in-place products use a user cons_j" begin
+    # A user `cons_j` is used for `cons_vjp`/`cons_jvp` instead of differentiating `cons`
+    user_J = [1.0 2.0; 3.0 4.0]
+    cons2! = (res, x, p) -> (res .= [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]])
+    optf = OptimizationFunction(
+        rosenbrock, OptimizationBase.AutoEnzyme(),
+        cons = cons2!, cons_j = (J, x, p) -> copyto!(J, user_J)
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, x0, OptimizationBase.AutoEnzyme(),
+        nothing, 2, cons_vjp = true, cons_jvp = true
+    )
+    vJ = zeros(2)
+    optprob.cons_vjp(vJ, [5.0, 3.0], [1.0, 2.0])
+    @test vJ == user_J' * [1.0, 2.0]
+    Jv = zeros(2)
+    optprob.cons_jvp(Jv, [5.0, 3.0], [0.5, 0.5])
+    @test Jv == user_J * [0.5, 0.5]
+end
+
+@testset "AutoEnzyme in-place cons_vjp checks the seed length" begin
+    cons2! = (res, x, p) -> (res .= [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]])
+    optf = OptimizationFunction(rosenbrock, OptimizationBase.AutoEnzyme(), cons = cons2!)
+    optprob = OptimizationBase.instantiate_function(
+        optf, x0, OptimizationBase.AutoEnzyme(), nothing, 2, cons_vjp = true
+    )
+    vJ = zeros(2)
+    @test_throws DimensionMismatch optprob.cons_vjp(vJ, [1.0, 2.0], [1.0])
+    @test_throws DimensionMismatch optprob.cons_vjp(vJ, [1.0, 2.0], [1.0, 2.0, 3.0])
+    optprob.cons_vjp(vJ, [1.0, 2.0], [1.0, 0.0])
+    @test vJ ≈ [2.0, 4.0]
+end
+
+@testset "AutoEnzyme constraint products" begin
+    @test Base.get_extension(OptimizationBase, :OptimizationEnzymeExt) !== nothing
+
+    # Three constraints of two variables, against their analytic Jacobian
+    cons_rect = (x, p) -> [x[1]^2 * x[2], sin(x[1]) + x[2], p[1] * x[2]^3]
+    jac_rect = (x, p) -> [2x[1] * x[2] x[1]^2; cos(x[1]) 1.0; 0.0 3p[1] * x[2]^2]
+    p = [2.0]
+    θ = [0.5, -1.5]
+    w = [1.0, -2.0, 0.5]
+    v = [0.3, 0.7]
+    @testset "$name" for (name, ad) in (
+            ("AutoEnzyme()", AutoEnzyme()),
+            ("runtime activity", AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Forward))),
+        )
+        optf = OptimizationFunction{false}(rosenbrock, ad; cons = cons_rect)
+        optprob = OptimizationBase.instantiate_function(
+            optf, θ, ad, p, 3; cons_vjp = true, cons_jvp = true
+        )
+        vjp = optprob.cons_vjp(θ, w)
+        @test vjp ≈ jac_rect(θ, p)' * [1.0, -2.0, 0.5]
+        @test w == [1.0, -2.0, 0.5]
+        @test optprob.cons_jvp(θ, v) ≈ jac_rect(θ, p) * [0.3, 0.7]
+        @test v == [0.3, 0.7]
+        # each call returns a new array
+        optprob.cons_vjp(2θ, w)
+        @test vjp ≈ jac_rect(θ, p)' * w
+        jvp = optprob.cons_jvp(θ, v)
+        jvp2 = optprob.cons_jvp(2θ, 2v)
+        @test jvp ≈ jac_rect(θ, p) * v
+        @test jvp2 ≈ jac_rect(2θ, p) * 2v
+        @test jvp !== jvp2
+
+        # one seed entry per constraint; a valid call afterwards still works
+        @test_throws DimensionMismatch optprob.cons_vjp(θ, [1.0])
+        @test_throws DimensionMismatch optprob.cons_vjp(θ, [1.0, 2.0, 3.0, 4.0])
+        @test optprob.cons_vjp(θ, w) ≈ jac_rect(θ, p)' * w
+
+        # the VJP keeps the decision's container
+        θc = ComponentVector(a = 0.5, b = -1.5)
+        optprob = OptimizationBase.instantiate_function(
+            optf, θc, ad, p, 3; cons_vjp = true, cons_jvp = true
+        )
+        vjpc = optprob.cons_vjp(θc, w)
+        @test vjpc isa ComponentVector
+        @test collect(vjpc) ≈ jac_rect(θ, p)' * w
+        @test vjpc.a ≈ (jac_rect(θ, p)' * w)[1]
+        vjpc2 = optprob.cons_vjp(2θc, w)
+        @test collect(vjpc2) ≈ jac_rect(2θ, p)' * w
+        @test collect(vjpc) ≈ jac_rect(θ, p)' * w
+
+        # A constraint that returns `p` has zero products, not an alias of `p`
+        p_cons = [3.0, -2.0]
+        optf = OptimizationFunction{false}(rosenbrock, ad; cons = (x, p) -> p)
+        optprob = OptimizationBase.instantiate_function(
+            optf, θ, ad, p_cons, 2; cons_vjp = true, cons_jvp = true
+        )
+        @test optprob.cons_jvp(θ, v) == zeros(2)
+        @test optprob.cons_vjp(θ, [1.0, 1.0]) == zeros(2)
+        @test p_cons == [3.0, -2.0]
+    end
+
+    # A user `cons_j` of a single constraint, stored as a vector
+    J1 = [-9.0, 6.0, 1.0]
+    optf = OptimizationFunction{true}(
+        rosenbrock, AutoEnzyme();
+        cons = (res, x, p) -> (res[1] = dot(J1, x); nothing),
+        cons_j = (J, x, p) -> (J .= J1; nothing), cons_jac_prototype = zeros(3)
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, zeros(3), AutoEnzyme(), nothing, 1; cons_vjp = true, cons_jvp = true
+    )
+    res = zeros(3)
+    optprob.cons_vjp(res, zeros(3), [-2.0])
+    @test res == -2J1
+    res = zeros(1)
+    optprob.cons_jvp(res, zeros(3), [1.0, 1.0, 1.0])
+    @test res == [sum(J1)]
+    optf = OptimizationFunction{false}(
+        rosenbrock, AutoEnzyme();
+        cons = (x, p) -> [dot(J1, x)], cons_j = (x, p) -> copy(J1),
+        cons_jac_prototype = zeros(3)
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, zeros(3), AutoEnzyme(), nothing, 1; cons_vjp = true, cons_jvp = true
+    )
+    @test optprob.cons_vjp(zeros(3), [-2.0]) == -2J1
+    @test optprob.cons_jvp(zeros(3), [1.0, 1.0, 1.0]) == [sum(J1)]
+
+    # A user `cons_j` that is not an array
+    optf = OptimizationFunction{false}(
+        rosenbrock, AutoEnzyme(); cons = (x, p) -> copy(x), cons_j = (x, p) -> I
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, zeros(2), AutoEnzyme(), nothing, 2; cons_vjp = true, cons_jvp = true
+    )
+    @test optprob.cons_vjp(zeros(2), [1.0, 2.0]) == [1.0, 2.0]
+    @test optprob.cons_jvp(zeros(2), [1.0, 2.0]) == [1.0, 2.0]
+end
+
 @testset "OOP" begin
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoEnzyme(),
-        cons = cons
+        OptimizationBase.AutoEnzyme();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoEnzyme(),
@@ -1018,8 +1154,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoEnzyme(),
-        cons = cons
+        OptimizationBase.AutoEnzyme();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, OptimizationBase.AutoEnzyme(),
@@ -1032,11 +1168,39 @@ end
     @test optprob.cons_j([5.0, 3.0]) ≈ [10.0 6.0; -0.149013 -0.958924] rtol = 1.0e-6
     @test optprob.cons_h(x0) == [[2.0 0.0; 0.0 2.0], [-0.0 1.0; 1.0 0.0]]
 
+    # A user `cons_j` is used for the products instead of differentiating `cons`
+    user_J = [1.0 2.0; 3.0 4.0]
+    optf = OptimizationFunction{false}(
+        rosenbrock,
+        OptimizationBase.AutoEnzyme(),
+        cons = cons, cons_j = (x, p) -> user_J
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, x0, OptimizationBase.AutoEnzyme(),
+        nothing, 2, cons_vjp = true, cons_jvp = true
+    )
+    @test optprob.cons_vjp([5.0, 3.0], [1.0, 2.0]) == user_J' * [1.0, 2.0]
+    @test optprob.cons_jvp([5.0, 3.0], [0.5, 0.5]) == user_J * [0.5, 0.5]
+
+    # The user's own products still take precedence
+    optf = OptimizationFunction{false}(
+        rosenbrock,
+        OptimizationBase.AutoEnzyme(),
+        cons = cons, cons_j = (x, p) -> user_J,
+        cons_vjp = (x, v, p) -> [-1.0, -1.0], cons_jvp = (x, v, p) -> [-2.0, -2.0]
+    )
+    optprob = OptimizationBase.instantiate_function(
+        optf, x0, OptimizationBase.AutoEnzyme(),
+        nothing, 2, cons_vjp = true, cons_jvp = true
+    )
+    @test optprob.cons_vjp([5.0, 3.0], [1.0, 2.0]) == [-1.0, -1.0]
+    @test optprob.cons_jvp([5.0, 3.0], [0.5, 0.5]) == [-2.0, -2.0]
+
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoFiniteDiff(),
-        cons = cons
+        OptimizationBase.AutoFiniteDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1056,8 +1220,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoFiniteDiff(),
-        cons = cons
+        OptimizationBase.AutoFiniteDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1074,8 +1238,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoForwardDiff(),
-        cons = cons
+        OptimizationBase.AutoForwardDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1095,8 +1259,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoForwardDiff(),
-        cons = cons
+        OptimizationBase.AutoForwardDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1113,8 +1277,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoReverseDiff(),
-        cons = cons
+        OptimizationBase.AutoReverseDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1134,8 +1298,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoReverseDiff(),
-        cons = cons
+        OptimizationBase.AutoReverseDiff();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1152,8 +1316,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoReverseDiff(; compile = true),
-        cons = cons
+        OptimizationBase.AutoReverseDiff(; compile = true);
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1173,8 +1337,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        OptimizationBase.AutoReverseDiff(; compile = true),
-        cons = cons
+        OptimizationBase.AutoReverseDiff(; compile = true);
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1191,8 +1355,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoForwardDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoForwardDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1212,8 +1376,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoForwardDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoForwardDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1230,8 +1394,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoFiniteDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoFiniteDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1251,8 +1415,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoFiniteDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoFiniteDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1269,8 +1433,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoReverseDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoReverseDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1290,8 +1454,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoReverseDiff()),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoReverseDiff());
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1308,8 +1472,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoReverseDiff(; compile = true)),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoReverseDiff(; compile = true));
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1328,8 +1492,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoSparse(OptimizationBase.AutoReverseDiff(; compile = true)),
-        cons = cons
+        AutoSparse(OptimizationBase.AutoReverseDiff(; compile = true));
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0,
@@ -1346,8 +1510,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoZygote(),
-        cons = cons
+        AutoZygote();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, AutoZygote(),
@@ -1365,8 +1529,8 @@ end
     cons = (x, p) -> [x[1]^2 + x[2]^2, x[2] * sin(x[1]) - x[1]]
     optf = OptimizationFunction{false}(
         rosenbrock,
-        AutoZygote(),
-        cons = cons
+        AutoZygote();
+        cons
     )
     optprob = OptimizationBase.instantiate_function(
         optf, x0, AutoZygote(),
@@ -1486,7 +1650,7 @@ end
     for adtype in adtypes, g in (false, true)
         optf = OptimizationBase.instantiate_function(
             OptimizationFunction(rosen, adtype; grad = rosen_grad!),
-            zeros(2), adtype, nothing; g = g, fg = true
+            zeros(2), adtype, nothing; g, fg = true
         )
         optf.fg === nothing && continue
         ncalls[] = 0
@@ -1499,7 +1663,7 @@ end
         # Without a user gradient the AD path still has to build its own preparation,
         # including when `fg` is requested but `g` is not.
         optf_ad = OptimizationBase.instantiate_function(
-            OptimizationFunction(rosen, adtype), zeros(2), adtype, nothing; g = g, fg = true
+            OptimizationFunction(rosen, adtype), zeros(2), adtype, nothing; g, fg = true
         )
         Gad = zeros(2)
         @test optf_ad.fg(Gad, [0.5, 0.7]) ≈ rosen([0.5, 0.7])
@@ -1528,7 +1692,7 @@ end
     # The AD `fg!` must return the buffer it differentiated into, with or without `g`.
     for g in (false, true)
         optf = OptimizationBase.instantiate_function(
-            OptimizationFunction{false}(rosen, ad), zeros(2), ad, nothing; g = g, fg = true
+            OptimizationFunction{false}(rosen, ad), zeros(2), ad, nothing; g, fg = true
         )
         y, G = optf.fg(z)
         @test y ≈ rosen(z)
@@ -1546,7 +1710,7 @@ end
     @test enzyme_ext._hessian_batch_width(4) == 4
     @test enzyme_ext._hessian_batch_width(n) == 8
 
-    θ = ComponentVector(x = x)
+    θ = ComponentVector(; x)
     optf = OptimizationBase.instantiate_function(
         OptimizationFunction(quartic, AutoEnzyme()), θ, AutoEnzyme(), nothing;
         h = true, fgh = true

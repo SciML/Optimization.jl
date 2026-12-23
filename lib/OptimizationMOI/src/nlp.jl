@@ -269,10 +269,10 @@ function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
     else
         l = evaluator.f(x, evaluator.p)
         evaluator.iteration += 1
-        state = OptimizationBase.OptimizationState(
+        state = OptimizationBase.OptimizationState(;
             iter = evaluator.iteration,
             u = x,
-            p = evaluator.p,
+            evaluator.p,
             objective = l[1]
         )
         evaluator.callback(state, l)
@@ -501,6 +501,7 @@ function MOI.objective_expr(evaluator::MOIOptimizationNLPEvaluator)
     expr = deepcopy(evaluator.obj_expr)
     repl_getindex!(expr)
     _replace_parameter_indices!(expr, evaluator.p)
+    expr = _normalize_integer_powers!(expr)
     _replace_variable_indices!(expr)
     return expr
 end
@@ -514,6 +515,7 @@ function MOI.constraint_expr(evaluator::MOIOptimizationNLPEvaluator, i)
     end
     repl_getindex!(cons_expr)
     _replace_parameter_indices!(cons_expr, evaluator.p)
+    cons_expr = _normalize_integer_powers!(cons_expr)
     _replace_variable_indices!(cons_expr)
     lb, ub = Float64(evaluator.lcons[i]), Float64(evaluator.ucons[i])
     if lb == ub
@@ -569,15 +571,15 @@ function _add_moi_variables!(opt_setup, evaluator::MOIOptimizationNLPEvaluator)
     return θ
 end
 
-function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
+function _solve_moi(cache::MOIOptimizationNLPCache)
     maxiters = OptimizationBase._check_and_convert_maxiters(cache.solver_args.maxiters)
     maxtime = OptimizationBase._check_and_convert_maxtime(cache.solver_args.maxtime)
     opt_setup = __map_optimizer_args(
         cache.opt;
-        abstol = cache.solver_args.abstol,
-        reltol = cache.solver_args.reltol,
-        maxiters = maxiters,
-        maxtime = maxtime,
+        cache.solver_args.abstol,
+        cache.solver_args.reltol,
+        maxiters,
+        maxtime,
         cache.solver_args...
     )
 
@@ -639,6 +641,6 @@ function SciMLBase.__solve(cache::MOIOptimizationNLPCache)
         minimum;
         original = opt_setup,
         retcode = opt_ret,
-        stats = stats
+        stats
     )
 end

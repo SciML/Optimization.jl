@@ -30,6 +30,7 @@ run_qa(
             treat_as_own = [
                 SciMLBase.__init,
                 SciMLBase.__solve,
+                (isdefined(SciMLBase, :alg_spec) ? (SciMLBase.alg_spec,) : ())...,
                 SciMLBase.allowscallback,
                 SciMLBase.allowsfg,
                 SciMLBase.has_init,

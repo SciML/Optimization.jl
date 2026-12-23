@@ -455,12 +455,19 @@ function OptimizationBase.instantiate_function(
         cons_j! = nothing
     end
 
-    if cons !== nothing && cons_vjp == true && f.cons_vjp === nothing
+    # A requested product comes from the user's product, then the user's `cons_j`, then Enzyme
+    # (see cons_products.jl in OptimizationBase).
+    if cons_vjp == true && cons !== nothing && f.cons_vjp !== nothing
+        cons_vjp! = (Jv, θ, σ) -> f.cons_vjp(Jv, θ, σ, p)
+    elseif cons_vjp == true && cons !== nothing && f.cons_j !== nothing
+        cons_vjp! = OptimizationBase._user_cons_vjp(f, x, p, num_cons)
+    elseif cons_vjp == true && cons !== nothing
         cons_vjp_res = zeros(eltype(x), num_cons)
         # The reverse pass consumes the seed of the output, so `v` is copied first.
         cons_vjp_seed = zeros(eltype(x), num_cons)
 
         function cons_vjp!(res, θ, v)
+            _check_cons_seed(cons_vjp_seed, v)
             Enzyme.make_zero!(res)
             Enzyme.make_zero!(cons_vjp_res)
             copyto!(cons_vjp_seed, v)
@@ -471,13 +478,15 @@ function OptimizationBase.instantiate_function(
             )
             return
         end
-    elseif cons_vjp == true && cons !== nothing
-        cons_vjp! = (Jv, θ, σ) -> f.cons_vjp(Jv, θ, σ, p)
     else
         cons_vjp! = nothing
     end
 
-    if cons !== nothing && cons_jvp == true && f.cons_jvp === nothing
+    if cons_jvp == true && cons !== nothing && f.cons_jvp !== nothing
+        cons_jvp! = (Jv, θ, v) -> f.cons_jvp(Jv, θ, v, p)
+    elseif cons_jvp == true && cons !== nothing && f.cons_j !== nothing
+        cons_jvp! = OptimizationBase._user_cons_jvp(f, x, p, num_cons)
+    elseif cons_jvp == true && cons !== nothing
         cons_jvp_res = zeros(eltype(x), num_cons)
 
         function cons_jvp!(res, θ, v)
@@ -489,8 +498,6 @@ function OptimizationBase.instantiate_function(
             )
             return
         end
-    elseif cons_jvp == true && cons !== nothing
-        cons_jvp! = (Jv, θ, v) -> f.cons_jvp(Jv, θ, v, p)
     else
         cons_jvp! = nothing
     end
@@ -578,19 +585,19 @@ function OptimizationBase.instantiate_function(
 
     return OptimizationFunction{true}(
         f.f, adtype;
-        grad = grad, fg = fg!, fgh = fgh!,
-        hess = hess, hv = hv!,
-        cons = cons, cons_j = cons_j!,
+        grad, fg = fg!, fgh = fgh!,
+        hess, hv = hv!,
+        cons, cons_j = cons_j!,
         cons_jvp = cons_jvp!, cons_vjp = cons_vjp!,
         cons_h = cons_h!,
-        hess_prototype = f.hess_prototype,
-        cons_jac_prototype = f.cons_jac_prototype,
-        cons_hess_prototype = f.cons_hess_prototype,
+        f.hess_prototype,
+        f.cons_jac_prototype,
+        f.cons_hess_prototype,
         lag_h = lag_h!,
-        lag_hess_prototype = f.lag_hess_prototype,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        f.lag_hess_prototype,
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
@@ -604,6 +611,24 @@ function OptimizationBase.instantiate_function(
     x = cache.u0
 
     return OptimizationBase.instantiate_function(f, x, adtype, p, num_cons; kwargs...)
+end
+
+# A constraint VJP takes one seed entry per constraint.
+function _check_cons_seed(seed, v)
+    length(v) == length(seed) || throw(
+        DimensionMismatch(
+            lazy"the constraint VJP seed has length $(length(v)), expected one entry per constraint ($(length(seed)))"
+        )
+    )
+    return nothing
+end
+
+# In-place form of an out-of-place constraint function, so that Enzyme differentiates into an
+# output buffer: reverse mode seeds it, and forward mode gives its tangent. A constraint that
+# returns a constant, such as `p`, then has a zero tangent instead of an alias of the constant.
+function _oop_cons!(res, cons, θ, p)
+    copyto!(res, cons(θ, p))
+    return nothing
 end
 
 function OptimizationBase.instantiate_function(
@@ -676,7 +701,7 @@ function OptimizationBase.instantiate_function(
         batch_width_value = Val(batch_width)
 
         function hess(θ, p = p)
-            H = Matrix{eltype(θ)}(undef, length(θ), length(θ))
+            local H = Matrix{eltype(θ)}(undef, length(θ), length(θ))
             for first_index in _batch_starts(vdθ, batch_width_value)
                 vdθ_batch = _cache_batch(vdθ, first_index, batch_width_value)
                 vdbθ_batch = _cache_batch(vdbθ, first_index, batch_width_value)
@@ -804,49 +829,61 @@ function OptimizationBase.instantiate_function(
         cons_j! = nothing
     end
 
-    if cons_vjp == true && cons !== nothing && f.cons_vjp == true
-        res_vjp = zeros(eltype(x), size(x))
+    # A requested product comes from the user's product, then the user's `cons_j`, then Enzyme
+    # (see cons_products.jl in OptimizationBase).
+    if cons_vjp == true && cons !== nothing && f.cons_vjp !== nothing
+        cons_vjp! = (θ, v) -> f.cons_vjp(θ, v, p)
+    elseif cons_vjp == true && cons !== nothing && f.cons_j !== nothing
+        cons_vjp! = OptimizationBase._user_cons_vjp(f, x, p, num_cons)
+    elseif cons_vjp == true && cons !== nothing
+        # The shadow of `θ` matches its type, which `Duplicated` requires (e.g. a `ComponentVector`).
+        res_vjp = Enzyme.make_zero(x)
         cons_vjp_res = zeros(eltype(x), num_cons)
+        # Reverse mode consumes (zeroes) the output seed, so seed a copy of `v`.
+        cons_vjp_seed = zeros(eltype(x), num_cons)
 
         function cons_vjp!(θ, v)
+            _check_cons_seed(cons_vjp_seed, v)
             Enzyme.make_zero!(res_vjp)
             Enzyme.make_zero!(cons_vjp_res)
+            copyto!(cons_vjp_seed, v)
 
             Enzyme.autodiff(
-                WithPrimal(rmode),
-                f.cons,
+                rmode,
+                Const(_oop_cons!),
                 Const,
-                Duplicated(cons_vjp_res, v),
+                Duplicated(cons_vjp_res, cons_vjp_seed),
+                Const(f.cons),
                 Duplicated(θ, res_vjp),
                 Const(p)
             )
-            return res_vjp
+            return copy(res_vjp)
         end
-    elseif cons_vjp == true && cons !== nothing
-        cons_vjp! = (θ, v) -> f.cons_vjp(θ, v, p)
     else
         cons_vjp! = nothing
     end
 
-    if cons_jvp == true && cons !== nothing && f.cons_jvp == true
-        res_jvp = zeros(eltype(x), size(x))
+    if cons_jvp == true && cons !== nothing && f.cons_jvp !== nothing
+        cons_jvp! = (θ, v) -> f.cons_jvp(θ, v, p)
+    elseif cons_jvp == true && cons !== nothing && f.cons_j !== nothing
+        cons_jvp! = OptimizationBase._user_cons_jvp(f, x, p, num_cons)
+    elseif cons_jvp == true && cons !== nothing
         cons_jvp_res = zeros(eltype(x), num_cons)
+        cons_jvp_tangent = zeros(eltype(x), num_cons)
 
         function cons_jvp!(θ, v)
-            Enzyme.make_zero!(res_jvp)
-            Enzyme.make_zero!(cons_jvp_res)
-
+            Enzyme.make_zero!(cons_jvp_tangent)
             Enzyme.autodiff(
                 fmode,
-                f.cons,
-                Duplicated(cons_jvp_res, res_jvp),
+                Const(_oop_cons!),
+                Const,
+                Duplicated(cons_jvp_res, cons_jvp_tangent),
+                Const(f.cons),
                 Duplicated(θ, v),
                 Const(p)
             )
-            return res_jvp
+            return copy(cons_jvp_tangent)
         end
-    elseif cons_jvp == true && cons !== nothing
-        cons_jvp! = (θ, v) -> f.cons_jvp(θ, v, p)
     else
         cons_jvp! = nothing
     end
@@ -916,20 +953,20 @@ function OptimizationBase.instantiate_function(
     end
 
     return OptimizationFunction{false}(
-        f.f, adtype; grad = grad,
+        f.f, adtype; grad,
         fg = fg!, fgh = fgh!,
-        hess = hess, hv = hv!,
-        cons = cons, cons_j = cons_j!,
+        hess, hv = hv!,
+        cons, cons_j = cons_j!,
         cons_jvp = cons_jvp!, cons_vjp = cons_vjp!,
         cons_h = cons_h!,
-        hess_prototype = f.hess_prototype,
-        cons_jac_prototype = f.cons_jac_prototype,
-        cons_hess_prototype = f.cons_hess_prototype,
+        f.hess_prototype,
+        f.cons_jac_prototype,
+        f.cons_hess_prototype,
         lag_h = lag_h!,
-        lag_hess_prototype = f.lag_hess_prototype,
-        sys = f.sys,
-        expr = f.expr,
-        cons_expr = f.cons_expr
+        f.lag_hess_prototype,
+        f.sys,
+        f.expr,
+        f.cons_expr
     )
 end
 
@@ -964,7 +1001,15 @@ end
 
 Enzyme.EnzymeRules.inactive_kwarg(::typeof(OptimizationBase.solve_up), prob, sensealg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
 
-Enzyme.EnzymeRules.has_easy_rule(::typeof(OptimizationBase.solve_up), prob, sensealg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+# `has_easy_rule` was split into `has_readonly_rule` and
+# `has_attribute_preserving_rule` (EnzymeAD/Enzyme.jl#3898). Only the former is
+# safe here, since the rule may read memory of `prob` that the body of
+# `solve_up` does not.
+if isdefined(Enzyme.EnzymeRules, :has_readonly_rule)
+    Enzyme.EnzymeRules.has_readonly_rule(::typeof(OptimizationBase.solve_up), prob, sensealg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+elseif isdefined(Enzyme.EnzymeRules, :has_easy_rule) && pkgversion(Enzyme) < v"0.13.209"
+    Enzyme.EnzymeRules.has_easy_rule(::typeof(OptimizationBase.solve_up), prob, sensealg::Union{Nothing, SciMLBase.AbstractSensitivityAlgorithm}, u0, p, args...; kwargs...) = nothing
+end
 
 function Enzyme.EnzymeRules.augmented_primal(
         config::Enzyme.EnzymeRules.RevConfigWidth{1},
