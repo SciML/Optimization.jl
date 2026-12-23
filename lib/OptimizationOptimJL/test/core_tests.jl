@@ -482,5 +482,8 @@ if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBas
             alg = s.constructor === nothing ? T() : s.constructor()
             @test SciMLBase.alg_spec(alg) == s
         end
+        s_ipn = SciMLBase.alg_spec(Optim.IPNewton())
+        @test :constrained_only in s_ipn.tags
+        @test s_ipn.extra.requires_constraints === true
     end
 end
