@@ -1,11 +1,50 @@
 # Data Iterators and Minibatching
 
-It is possible to solve an optimization problem with batches using a `MLUtils.DataLoader`, which is passed to `OptimizationBase.solve` with `ncycles`. All data for the batches need to be passed as a tuple of vectors.
+With a minibatch-aware solver such as `Optimisers.Adam`, pass an
+`MLUtils.DataLoader` as the third argument to `OptimizationProblem`. This is
+normally the problem parameter `p`; when it is a data loader, the objective
+`loss(u, batch)` receives one batch at a time instead of the full loader.
+The first argument `u` still contains the parameters being optimized.
 
-!!! note
-    
-    This example uses the OptimizationOptimisers.jl package. See the
-    [Optimisers.jl page](@ref optimisers) for details on the installation and usage.
+The objective's second argument has the same structure as an element yielded by
+the loader. For example, a loader over one array yields a batch array, and a
+loader over `(inputs, targets)` yields a tuple `(input_batch, target_batch)`.
+`DataLoader` batches arrays along their last dimension, so each column of an
+input matrix represents one observation.
+
+## A simple minibatch fit
+
+The example below takes one optimization step per batch and visits the loader
+`epochs` times. With four observations and a batch size of two,
+`length(loader)` is two. For Optimisers.jl, `maxiters = epochs * length(loader)`
+is equivalent to specifying `epochs`; if you provide both, they must agree.
+See the [Optimisers.jl page](@ref optimisers) for installation and usage.
+
+```@example minibatch_fit
+using OptimizationBase, OptimizationOptimisers, MLUtils, ForwardDiff, ADTypes
+
+inputs = [1.0, 2.0, 3.0, 4.0]
+targets = 2 .* inputs
+loader = DataLoader((inputs, targets); batchsize = 2)
+
+function loss(u, batch)
+    input_batch, target_batch = batch
+    return sum(abs2, only(u) .* input_batch .- target_batch) / length(target_batch)
+end
+
+optfun = OptimizationFunction(loss, AutoForwardDiff())
+prob = OptimizationProblem(optfun, [0.0], loader)
+sol = solve(prob, Optimisers.Adam(0.05); epochs = 100, save_best = false)
+sol.u
+```
+
+Here `save_best = false` keeps the final iterate, rather than selecting an
+earlier iterate based on a loss measured on just one batch.
+
+## Minibatching an ODE fit
+
+The same pattern applies when the objective solves an ODE. Here each batch
+contains observed temperatures and their corresponding time points.
 
 ```@example minibatch
 
@@ -60,11 +99,7 @@ k = 10
 # Pass the data for the batches as separate vectors wrapped in a tuple
 train_loader = MLUtils.DataLoader((ode_data, t), batchsize = k)
 
-numEpochs = 300
-l1 = loss_adjoint(ps_ca, train_loader.data)[1]
-
 optfun = OptimizationFunction(loss_adjoint, ADTypes.AutoZygote())
 optprob = OptimizationProblem(optfun, ps_ca, train_loader)
-using IterTools: ncycle
 res1 = solve(optprob, Optimisers.Adam(0.05); callback, epochs = 1000)
 ```

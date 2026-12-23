@@ -23,8 +23,20 @@ jobs:
       # ModelingToolkit 11). Stdlibs and in-repo sublibraries are auto-populated by
       # the centralized workflow.
       skip: "SymbolicAnalysis"
-      exclude: "OptimizationQuadDIRECT"
+      exclude: "OptimizationQuadDIRECT OptimizationPRIMA"
       group-env-name: "OPTIMIZATION_TEST_GROUP"
       group-env-value: "Core"
       # OptimizationQuadDIRECT has an unregistered URL source and is tested below
       # with a manifest repair step after downgrade-compat.
+
+  # libprima 0.7.1 needs an executable stack, which glibc 2.41 and later refuse to
+  # load. Ubuntu 24.04 has glibc 2.39.
+  downgrade-prima:
+    uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
+    secrets: "inherit"
+    with:
+      julia-version: "lts"
+      projects: "lib/OptimizationPRIMA"
+      runner: "ubuntu-24.04"
+      group-env-name: "OPTIMIZATION_TEST_GROUP"
+      group-env-value: "Core"
