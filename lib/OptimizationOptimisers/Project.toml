@@ -1,7 +1,7 @@
 name = "OptimizationOptimisers"
 uuid = "42dfb2eb-d2b4-4451-abcd-913932933ac1"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
-version = "0.3.28"
+version = "0.3.29"
 
 [deps]
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
@@ -16,12 +16,12 @@ OptimizationBase = {path = "../OptimizationBase"}
 [compat]
 CommonSolve = "0.2"
 ComponentArrays = "0.15"
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 julia = "1.10"
 Logging = "1.10"
 Lux = "1.16.0"
-MLDataDevices = "1"
-MLUtils = "0.4"
+MLDataDevices = "1.17"
+MLUtils = "0.4.9"
 Optimisers = "0.4.7"
 OptimizationBase = "5.5.0"
 Pkg = "1"
@@ -32,7 +32,7 @@ SciMLBase = "3.21"
 SciMLLogging = "2"
 SciMLTesting = "2.8"
 Test = "1.10"
-Zygote = "0.6, 0.7"
+Zygote = "0.6.77, 0.7"
 
 [extras]
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
