@@ -173,8 +173,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
 
     # RandomSearcher does not implement set_candidate! in BlackBoxOptim,
     # so skip passing u0 (which bboptimize only uses to seed set_candidate!).
-    opt_res = if isnothing(cache.u0) ||
-            BlackBoxOptim.optimizer(opt_setup) isa BlackBoxOptim.RandomSearcher
+    opt_res = if isnothing(cache.u0) || cache.opt.method === :random_search
         BlackBoxOptim.bboptimize(opt_setup)
     else
         BlackBoxOptim.bboptimize(opt_setup, cache.u0)
