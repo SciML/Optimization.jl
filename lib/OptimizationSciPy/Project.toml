@@ -1,7 +1,7 @@
 name = "OptimizationSciPy"
 uuid = "cce07bd8-c79b-4b00-aee8-8db9cce22837"
 authors = ["Aditya Pandey <adityapand3y666@gmail.com> and contributors"]
-version = "0.4.13"
+version = "0.4.14"
 [deps]
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 PythonCall = "6099a3de-0909-46bc-b1f4-468b9a2dfc0d"
@@ -21,21 +21,21 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
 
 [compat]
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 julia = "1.10"
 ModelingToolkit = "11.32"
 OptimizationBase = "5.5.0"
 Pkg = "1"
-PythonCall = "0.9.30"
+PythonCall = "0.9.35"
 Random = "1.10"
 Reexport = "1.2"
-ReverseDiff = "1"
+ReverseDiff = "1.17"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SciMLLogging = "2"
 SciMLTesting = "2.8"
 Test = "1.10"
-Zygote = "0.6, 0.7"
+Zygote = "0.6.77, 0.7"
 
 [sources]
 OptimizationBase = {path = "../OptimizationBase"}
