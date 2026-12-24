@@ -30,6 +30,18 @@ using Random
 
     @test (@allocated solve(prob, BBO_adaptive_de_rand_1_bin_radiuslimited())) < 1.0e7
 
+    @testset "BBO_random_search with u0 on bounded problem" begin
+        Random.seed!(1234)
+        prob_rs = OptimizationBase.OptimizationProblem(
+            optprob, x0, _p; lb = [-1.0, -1.0], ub = [0.8, 0.8]
+        )
+        sol_rs = solve(prob_rs, BBO_random_search(); maxiters = 500)
+        @test sol_rs.retcode isa OptimizationBase.SciMLBase.ReturnCode.T
+        @test all(isfinite, sol_rs.u)
+        @test isfinite(sol_rs.objective)
+        @test all(prob_rs.lb .<= sol_rs.u .<= prob_rs.ub)
+    end
+
     @testset "Sense handling (single-objective)" begin
         Random.seed!(1234)
         obj(x, p) = x[1]
