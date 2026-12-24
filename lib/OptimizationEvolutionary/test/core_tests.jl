@@ -186,6 +186,93 @@ Random.seed!(1234)
                 min_population = 2
             )
         end
+
+        function test_dominates(a, b, minimizing::Bool)
+            strictly_better = false
+            for (ai, bi) in zip(a, b)
+                if minimizing
+                    ai > bi && return false
+                    ai < bi && (strictly_better = true)
+                else
+                    ai < bi && return false
+                    ai > bi && (strictly_better = true)
+                end
+            end
+            return strictly_better
+        end
+
+        function test_all_nondominated(front, minimizing::Bool)
+            for i in eachindex(front), j in eachindex(front)
+                i == j && continue
+                test_dominates(front[j].objective, front[i].objective, minimizing) &&
+                    return false
+            end
+            return true
+        end
+
+        @testset "pareto_solutions fallback and clash check" begin
+            @test pareto_solutions === OptimizationBase.pareto_solutions
+            Random.seed!(1234)
+            prob_so = OptimizationProblem(
+                OptimizationFunction(rosenbrock), zeros(2), _p
+            )
+            sol_so = solve(prob_so, CMAES(μ = 40, λ = 100), abstol = 1.0e-15)
+            @test pareto_solutions(sol_so) == [(; u = sol_so.u, objective = sol_so.objective)]
+        end
+
+        @testset "Seeded bounded ZDT1 Pareto front accuracy and immutability" begin
+            function zdt1(x, p = nothing)::Vector{Float64}
+                f1 = x[1]
+                g = 1 + 9 * sum(x[2:end]) / (length(x) - 1)
+                f2 = g * (1 - sqrt(f1 / g))
+                return [f1, f2]
+            end
+            lb = zeros(2)
+            ub = ones(2)
+            prob_zdt = OptimizationProblem(
+                MultiObjectiveOptimizationFunction(zdt1), [0.25, 0.75]; lb, ub
+            )
+            Random.seed!(1234)
+            sol_zdt = solve(prob_zdt, NSGA2(populationSize = 60); maxiters = 250)
+            @test sol_zdt.u isa AbstractVector
+            @test sol_zdt.objective == zdt1(sol_zdt.u[1], nothing)
+
+            front = pareto_solutions(sol_zdt)
+            @test length(front) >= 5
+            @test all(
+                e -> all(lb .<= e.u .<= ub) && all(isfinite, e.objective),
+                front
+            )
+            @test all(e -> e.objective == zdt1(e.u, nothing), front)
+            @test test_all_nondominated(front, true)
+            @test maximum(
+                abs(e.objective[2] - (1 - sqrt(e.objective[1]))) for e in front
+            ) < 0.05
+            f1s = [e.objective[1] for e in front]
+            @test maximum(f1s) - minimum(f1s) > 0.5
+
+            # Mutating returned entries does not mutate sol.u
+            orig_first = copy(sol_zdt.u)
+            front[1].u[1] += 10.0
+            @test sol_zdt.u == orig_first
+        end
+
+        @testset "Parameterized MOO pareto_solutions" begin
+            param_moo(x, p)::Vector{Float64} = [x[1] + p[1], 1 - sqrt(x[1]) + p[2] * x[2]]
+            p = [2.0, 3.0]
+            lb = zeros(2)
+            ub = ones(2)
+            prob_p = OptimizationProblem(
+                MultiObjectiveOptimizationFunction(param_moo), [0.25, 0.25], p; lb, ub
+            )
+            Random.seed!(1234)
+            sol_p = solve(prob_p, NSGA2(populationSize = 40); maxiters = 100)
+            front = pareto_solutions(sol_p)
+            @test !isempty(front)
+            @test all(e -> all(lb .<= e.u .<= ub) && all(isfinite, e.objective), front)
+            @test all(e -> e.objective == param_moo(e.u, p), front)
+            @test test_all_nondominated(front, true)
+        end
     end
 end
 
