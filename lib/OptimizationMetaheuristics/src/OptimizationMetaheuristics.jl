@@ -193,12 +193,117 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     opt_res = Metaheuristics.optimize(_loss, opt_bounds, cache.opt)
     t1 = time()
     stats = OptimizationBase.OptimizationStats(; time = t1 - t0)
+    sol_u, sol_obj = if isa(f, MultiObjectiveOptimizationFunction)
+        front = _metaheuristics_pareto_entries(opt_res, cache.opt)
+        if !isempty(front)
+            front[1].u, front[1].objective
+        else
+            Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
+        end
+    else
+        Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
+    end
     return SciMLBase.build_solution(
         cache, cache.opt,
-        Metaheuristics.minimizer(opt_res),
-        Metaheuristics.minimum(opt_res); original = opt_res,
+        sol_u,
+        sol_obj; original = opt_res,
         stats
     )
+end
+
+function _dominates(a, b, minimizing::Bool)
+    length(a) == length(b) ||
+        throw(ArgumentError("Objective vectors must have the same length."))
+    strictly_better = false
+    for (ai, bi) in zip(a, b)
+        if minimizing
+            ai > bi && return false
+            ai < bi && (strictly_better = true)
+        else
+            ai < bi && return false
+            ai > bi && (strictly_better = true)
+        end
+    end
+    return strictly_better
+end
+
+function _nondominated_entries(entries, minimizing::Bool)
+    finite_entries = filter(e -> all(isfinite, e.objective), entries)
+    kept = empty(finite_entries)
+    for (i, candidate) in pairs(finite_entries)
+        dominated = false
+        for (j, other) in pairs(finite_entries)
+            i == j && continue
+            if _dominates(other.objective, candidate.objective, minimizing)
+                dominated = true
+                break
+            end
+        end
+        if !dominated &&
+                !any(e -> e.u == candidate.u && e.objective == candidate.objective, kept)
+            push!(kept, candidate)
+        end
+    end
+    return kept
+end
+
+function _mh_constraint_violation(indiv, h_tol)
+    g = Metaheuristics.gval(indiv)
+    h = Metaheuristics.hval(indiv)
+    v = 0.0
+    for gi in g
+        isfinite(gi) || return Inf
+        if gi > 0
+            v += float(gi)
+        end
+    end
+    for hi in h
+        isfinite(hi) || return Inf
+        ahi = abs(float(hi))
+        if ahi > h_tol
+            v += ahi
+        end
+    end
+    return v
+end
+
+function _metaheuristics_pareto_entries(opt_res, alg)
+    pop = opt_res.population
+    isempty(pop) && return NamedTuple[]
+    h_tol = alg.options.h_tol
+    entries = map(pop) do indiv
+        raw_u = Metaheuristics.get_position(indiv)
+        raw_f = Metaheuristics.fval(indiv)
+        (;
+            u = copy(raw_u),
+            objective = raw_f isa AbstractArray ? copy(raw_f) : raw_f,
+        )
+    end
+    violations = [_mh_constraint_violation(indiv, h_tol) for indiv in pop]
+    finite_idx = findall(i -> all(isfinite, entries[i].objective), eachindex(entries))
+    isempty(finite_idx) && return empty(entries)
+    feas_idx = filter(i -> iszero(violations[i]), finite_idx)
+    selected_idx = if !isempty(feas_idx)
+        feas_idx
+    else
+        finite_vio_idx = filter(i -> isfinite(violations[i]), finite_idx)
+        if !isempty(finite_vio_idx)
+            min_v = minimum(violations[i] for i in finite_vio_idx)
+            filter(i -> violations[i] == min_v, finite_vio_idx)
+        else
+            finite_idx
+        end
+    end
+    return _nondominated_entries(entries[selected_idx], true)
+end
+
+function OptimizationBase.pareto_solutions(sol, alg::Metaheuristics.AbstractAlgorithm)
+    if isnothing(sol.cache) || !(sol.cache.f isa MultiObjectiveOptimizationFunction) ||
+            isnothing(sol.original)
+        return [(; u = sol.u, objective = sol.objective)]
+    end
+    front = _metaheuristics_pareto_entries(sol.original, alg)
+    return isempty(front) ? [(; u = sol.u, objective = sol.objective)] : front
 end
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
