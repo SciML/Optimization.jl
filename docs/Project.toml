@@ -1,6 +1,7 @@
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
 AmplNLWriter = "7c4d4715-977e-5154-bfe0-e096adeac482"
+BlackBoxOptim = "a134a8b2-14d6-55f6-9291-3336d3ab0209"
 ComponentArrays = "b0b7db55-cfe3-40fc-9ded-d10e2dbeff66"
 DifferentiationInterface = "a0c0ee7d-e4b9-4e03-894e-1c5f64a51d63"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
@@ -149,6 +150,7 @@ path = "../lib/SimpleOptimization"
 [compat]
 ADTypes = "1"
 AmplNLWriter = "1"
+BlackBoxOptim = "0.6.3"
 ComponentArrays = "0.15"
 DifferentiationInterface = "0.7"
 Documenter = "1"
