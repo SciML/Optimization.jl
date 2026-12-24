@@ -510,3 +510,31 @@ end
     @test solve(OptimizationProblem(f, [1.0, 2.0]), MockSolver()) isa
         SciMLBase.OptimizationSolution
 end
+
+struct CustomParetoAlg end
+
+function OptimizationBase.pareto_solutions(sol, ::CustomParetoAlg)
+    return [
+        (; u = copy(sol.u), objective = (sol.objective, sol.objective + 1.0)),
+        (; u = copy(sol.u) .+ 1.0, objective = (sol.objective + 1.0, sol.objective)),
+    ]
+end
+
+@testset "pareto_solutions" begin
+    prob = simple_prob([1.0, 2.0])
+    sol = solve(prob, MockSolver())
+    default_front = @inferred pareto_solutions(sol)
+    @test default_front == [(; u = sol.u, objective = sol.objective)]
+
+    cache = SciMLBase.DefaultOptimizationCache(prob.f, prob.p)
+    stats = SciMLBase.OptimizationStats(; iterations = 1, time = 0.0, fevals = 1)
+    custom_sol = SciMLBase.build_solution(
+        cache, CustomParetoAlg(), [1.0, 2.0], 5.0;
+        retcode = ReturnCode.Success,
+        stats
+    )
+    custom_front = pareto_solutions(custom_sol)
+    @test length(custom_front) == 2
+    @test custom_front[1] == (; u = [1.0, 2.0], objective = (5.0, 6.0))
+    @test custom_front[2] == (; u = [2.0, 3.0], objective = (6.0, 5.0))
+end

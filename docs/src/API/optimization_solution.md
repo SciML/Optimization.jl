@@ -6,3 +6,7 @@ defined and documented by
 The solution stores the minimizer, objective value, return code, solver
 statistics, and (for conic problems) optional dual multipliers. The
 `calculate_dual` option controls whether dual multipliers are computed.
+
+```@docs
+pareto_solutions
+```

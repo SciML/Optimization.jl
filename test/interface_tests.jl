@@ -60,4 +60,7 @@ end
     @test direct_solution isa SciMLBase.AbstractOptimizationSolution
     @test direct_solution.objective == 5.0
     @test direct_solution.stats.iterations == 2
+    @test Optimization.pareto_solutions === OptimizationBase.pareto_solutions
+    @test pareto_solutions(direct_solution) ==
+        [(; u = direct_solution.u, objective = direct_solution.objective)]
 end
