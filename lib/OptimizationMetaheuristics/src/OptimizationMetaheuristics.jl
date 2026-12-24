@@ -196,7 +196,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     t1 = time()
     stats = OptimizationBase.OptimizationStats(; time = t1 - t0)
     sol_u, sol_obj = if multiobjective
-        front = _metaheuristics_pareto_entries(opt_res, cache.opt.options.h_tol)
+        front = _metaheuristics_pareto_entries(opt_res, sol_alg.options.h_tol)
         if !isempty(front)
             front[1].u, front[1].objective
         else
