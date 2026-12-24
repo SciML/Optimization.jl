@@ -114,9 +114,7 @@ Random.seed!(42)
             (rosenbrock, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
             (ackley, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
             (dtlz2, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            # Non-degenerate box bounds for coordinates 2:3: zero-width bounds
-            # (`lb[i] == ub[i]`) trigger NaN in Metaheuristics.jl's polynomial mutation.
-            (schaffer_n2, [0.0, 0.0, 0.0], [2.0, 1.0, 1.0]),
+            (schaffer_n2, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
         ]
 
         nobjectives = 2
@@ -160,12 +158,14 @@ Random.seed!(42)
                     # Tests
                     @test !isempty(sol.u)  # Check that a solution was found
                     @test all(lb .<= sol.u .<= ub)
+                    @test all(isfinite, sol.u)
                     @test all(isfinite, sol.objective)
                     @test sol.objective ≈ prob_func(sol.u)[1]
                     front = pareto_solutions(sol)
                     @test !isempty(front)
                     @test all(
-                        e -> all(lb .<= e.u .<= ub) && all(isfinite, e.objective),
+                        e -> all(lb .<= e.u .<= ub) && all(isfinite, e.u) &&
+                            all(isfinite, e.objective),
                         front
                     )
                     @test all(e -> e.objective ≈ prob_func(e.u)[1], front)
@@ -298,6 +298,44 @@ Random.seed!(42)
                 for ind in sol_infeas.original.population
         )
         @test all(e -> isapprox(e.u[1] + 1.0, min_pop_vio; atol = 1.0e-12), front_infeas)
+
+        weighted_moo(x, p) = ([x[1], 1 - x[1]], [5x[1], 5x[1]], [6(1 - x[1])])
+        prob_weighted = OptimizationProblem(
+            MultiObjectiveOptimizationFunction(weighted_moo), [0.5];
+            lb = [0.0], ub = [1.0]
+        )
+        sol_weighted = solve(
+            prob_weighted,
+            NSGA2(options = Metaheuristics.Options(seed = 1, iterations = 1))
+        )
+        front_weighted = pareto_solutions(sol_weighted)
+        population_x = [
+            Metaheuristics.get_position(ind)[1] for ind in sol_weighted.original.population
+        ]
+        normalized_violation(x) = 6 - x
+        raw_violation(x) = 6 + 4x
+        min_normalized = minimum(normalized_violation, population_x)
+        min_raw = minimum(raw_violation, population_x)
+        @test min_normalized < min_raw
+        @test all(
+            e -> isapprox(
+                normalized_violation(e.u[1]), min_normalized; atol = 1.0e-12
+            ),
+            front_weighted
+        )
+
+        alg_snapshot = NSGA2(
+            options = Metaheuristics.Options(h_tol = 0.0, iterations = 1, seed = 1)
+        )
+        sol_snapshot = solve(prob_eq, alg_snapshot)
+        front_snapshot = pareto_solutions(sol_snapshot)
+        @test length(front_snapshot) == 1
+        alg_snapshot.options.h_tol = 0.1
+        @test pareto_solutions(sol_snapshot) == front_snapshot
+        sol_relaxed = solve(prob_eq, alg_snapshot)
+        front_relaxed = pareto_solutions(sol_relaxed)
+        @test length(front_relaxed) > length(front_snapshot)
+        @test pareto_solutions(sol_snapshot) == front_snapshot
     end
 
     @testset "reused optimizer starts inside the new bounds" begin
