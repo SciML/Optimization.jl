@@ -201,6 +201,59 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
     )
 end
 
+function _dominates(a, b, minimizing::Bool)
+    length(a) == length(b) ||
+        throw(ArgumentError("Objective vectors must have the same length."))
+    strictly_better = false
+    for (ai, bi) in zip(a, b)
+        if minimizing
+            ai > bi && return false
+            ai < bi && (strictly_better = true)
+        else
+            ai < bi && return false
+            ai > bi && (strictly_better = true)
+        end
+    end
+    return strictly_better
+end
+
+function _nondominated_entries(entries, minimizing::Bool)
+    finite_entries = filter(e -> all(isfinite, e.objective), entries)
+    kept = empty(finite_entries)
+    for (i, candidate) in pairs(finite_entries)
+        dominated = false
+        for (j, other) in pairs(finite_entries)
+            i == j && continue
+            if _dominates(other.objective, candidate.objective, minimizing)
+                dominated = true
+                break
+            end
+        end
+        if !dominated &&
+                !any(e -> e.u == candidate.u && e.objective == candidate.objective, kept)
+            push!(kept, candidate)
+        end
+    end
+    return kept
+end
+
+function OptimizationBase.pareto_solutions(sol, ::BBO)
+    isnothing(sol.original) && return [(; u = sol.u, objective = sol.objective)]
+    fit_scheme = BlackBoxOptim.fitness_scheme(sol.original)
+    if !(fit_scheme isa BlackBoxOptim.TupleFitnessScheme)
+        return [(; u = sol.u, objective = sol.objective)]
+    end
+    frontier = BlackBoxOptim.pareto_frontier(sol.original)
+    isempty(frontier) && return [(; u = sol.u, objective = sol.objective)]
+    entries = [
+        (; u = copy(BlackBoxOptim.params(pt)), objective = BlackBoxOptim.fitness(pt))
+            for pt in frontier
+    ]
+    minimizing = BlackBoxOptim.is_minimizing(fit_scheme)
+    front = _nondominated_entries(entries, minimizing)
+    return isempty(front) ? [(; u = sol.u, objective = sol.objective)] : front
+end
+
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
     include("alg_specs.jl")
 end
