@@ -186,6 +186,28 @@ Random.seed!(42)
         end
     end
 
+    @testset "fixed-bound Pareto entries are finite" begin
+        fixed_lb = zeros(3)
+        fixed_ub = [2.0, 0.0, 0.0]
+        prob_fixed = OptimizationProblem(
+            MultiObjectiveOptimizationFunction((x, p) -> schaffer_n2(x)), fixed_lb;
+            lb = fixed_lb, ub = fixed_ub
+        )
+        sol_fixed = solve(
+            prob_fixed,
+            NSGA2(options = Metaheuristics.Options(seed = 1, iterations = 1000))
+        )
+        front_fixed = pareto_solutions(sol_fixed)
+        @test all(fixed_lb .<= sol_fixed.u .<= fixed_ub)
+        @test all(isfinite, sol_fixed.u)
+        @test !isempty(front_fixed)
+        @test all(
+            e -> all(fixed_lb .<= e.u .<= fixed_ub) && all(isfinite, e.u) &&
+                all(isfinite, e.objective),
+            front_fixed
+        )
+    end
+
     @testset "pareto_solutions fallback and clash check" begin
         @test pareto_solutions === OptimizationBase.pareto_solutions
         @test isdefined(Metaheuristics, :pareto_front)
