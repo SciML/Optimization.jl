@@ -22,7 +22,7 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 OptimizationBase = {path = "../OptimizationBase"}
 
 [compat]
-DocStringExtensions = "0.9.5"
+DocStringExtensions = "0.9.5, 0.10"
 ForwardDiff = "1.4"
 julia = "1.10"
 LBFGSB = "0.4.1"
