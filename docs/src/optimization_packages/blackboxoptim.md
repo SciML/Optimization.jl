@@ -89,4 +89,43 @@ sol = solve(
 )
 ```
 
+## Multi-objective Optimization
+
+For multi-objective problems, wrap an objective function returning a tuple of objective
+values `(f1, f2, ...)` in a [`MultiObjectiveOptimizationFunction`](@ref multiobjfunction)
+and solve with `BBO_borg_moea()`.
+
+`OptimizationBBO` does not re-export `BlackBoxOptim`. Import `ParetoFitnessScheme`
+explicitly from `BlackBoxOptim` (rather than `using BlackBoxOptim`, which also exports
+`OptimizationProblem` and conflicts with `OptimizationBase.OptimizationProblem`):
+
+```@example BBO-MOO
+using OptimizationBase, OptimizationBBO
+using BlackBoxOptim: ParetoFitnessScheme
+using Random
+
+Random.seed!(1234)
+
+function zdt1(x, p)
+    f1 = x[1]
+    g = 1 + 9 * sum(x[2:end]) / (length(x) - 1)
+    f2 = g * (1 - sqrt(f1 / g))
+    return (f1, f2)
+end
+
+mof = MultiObjectiveOptimizationFunction(zdt1)
+prob = OptimizationProblem(mof, [0.25, 0.25]; lb = [0.0, 0.0], ub = [1.0, 1.0])
+sol = solve(
+    prob, BBO_borg_moea();
+    NumDimensions = 2,
+    FitnessScheme = ParetoFitnessScheme{2}(is_minimizing = true),
+    maxiters = 5000
+)
+```
+
+Pass both `NumDimensions` and `FitnessScheme = ParetoFitnessScheme{N}(is_minimizing = true)`
+as keyword arguments to `solve`, where `N` is the number of objectives. The returned
+solution stores a single candidate vector in `sol.u` and its objective tuple in
+`sol.objective`, while `sol.original` holds the underlying `BlackBoxOptim` result.
+
 Solver metadata covers the single-objective BlackBoxOptim methods. The multi-objective `BBO_borg_moea()` wrapper has no metadata entry.
