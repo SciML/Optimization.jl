@@ -13,7 +13,7 @@
 #      the prep-free fallback instead of erroring on the prep built at the construction types.
 
 using OptimizationBase, Test, ForwardDiff, FiniteDiff
-using LinearAlgebra: Symmetric, isposdef
+using LinearAlgebra: Symmetric, isposdef, I
 using ADTypes, Enzyme
 import SciMLBase
 using OptimizationBase: _prep_valid
@@ -265,6 +265,15 @@ end
         check_fd_hessian(approx([2 0; 0 2], rtol64), f, zeros(2), [1.0], Float32[1])
     end
 
+    @testset "narrow domain with an offset second coordinate" begin
+        U = 1.0e-5
+        function f(x, p)
+            0 <= x[1] <= U || throw(DomainError(x[1]))
+            return sum(abs2, x)
+        end
+        check_fd_hessian(approx([2 0; 0 2], rtol64), f, [0.0, 2.0], [1.0], Float32[1])
+    end
+
     @testset "complex-step gradient" begin
         f(x, p) = sum(t -> t * t, x)
         check_fd_hessian(
@@ -287,6 +296,49 @@ end
             ad = AutoFiniteDiff(dir = -1, relstep = 0.0, absstep = 0.25),
             check_grad = (y, G) -> @test(G == [1.75, 3.75])
         )
+    end
+
+    @testset "work arrays and shared evaluations" begin
+        evals = Ref(0)
+        function f(x, p)
+            evals[] += 1
+            return sum(abs2, x)
+        end
+        # Warmed in-place and out-of-place `hess`: (evaluations, allocated bytes, result).
+        function measure(n, ad)
+            x = collect(range(0.1, 1.0; length = n))
+            results = map((true, false)) do iip
+                fi = OptimizationBase.instantiate_function(
+                    OptimizationFunction{iip}(f, ad), x, ad, nothing; h = true
+                )
+                H = zeros(n, n)
+                call = iip ? () -> fi.hess(H, x) : () -> (H = fi.hess(x))
+                call()
+                evals[] = 0
+                bytes = @allocated call()
+                (evals[], bytes, copy(H))
+            end
+            return results
+        end
+        n = 100
+        # Neither the evaluations nor the allocation may grow with a copy of `x` per sample.
+        for (count, bytes, H) in measure(n, AutoFiniteDiff())
+            @test count < 3n^2
+            @test bytes < 20_000_000
+            @test H ≈ 2I rtol = rtol64 atol = rtol64
+        end
+        # With a fixed step one sample per entry remains once the rows are shared.
+        fixed = AutoFiniteDiff(; relstep = 0.0, absstep = 1.0e-4)
+        for (count, bytes, H) in measure(n, fixed)
+            @test count < n^2
+            @test bytes < 20_000_000
+            @test H ≈ 2I rtol = rtol64 atol = rtol64
+        end
+        for (count, bytes, H) in measure(4n, AutoFiniteDiff())
+            @test count < 3 * (4n)^2
+            @test bytes < 100_000_000
+            @test H ≈ 2I rtol = rtol64 atol = rtol64
+        end
     end
 
     @testset "dual p through out-of-place fgh" begin
