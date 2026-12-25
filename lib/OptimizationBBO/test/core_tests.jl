@@ -30,6 +30,18 @@ using Random
 
     @test (@allocated solve(prob, BBO_adaptive_de_rand_1_bin_radiuslimited())) < 1.0e7
 
+    @testset "BBO_random_search with u0 on bounded problem" begin
+        Random.seed!(1234)
+        prob_rs = OptimizationBase.OptimizationProblem(
+            optprob, x0, _p; lb = [-1.0, -1.0], ub = [0.8, 0.8]
+        )
+        sol_rs = solve(prob_rs, BBO_random_search(); maxiters = 500)
+        @test sol_rs.retcode isa OptimizationBase.SciMLBase.ReturnCode.T
+        @test all(isfinite, sol_rs.u)
+        @test isfinite(sol_rs.objective)
+        @test all(prob_rs.lb .<= sol_rs.u .<= prob_rs.ub)
+    end
+
     @testset "Sense handling (single-objective)" begin
         Random.seed!(1234)
         obj(x, p) = x[1]
@@ -214,5 +226,24 @@ using Random
             @test sol_3.objective == multi_obj_func_3(sol_3.u, nothing)
             @test sol_3.objective[2] ≈ 1 - sqrt(sol_3.objective[1]) atol = 1.0e-3
         end
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :bbo_adaptive_de_rand_1_bin
+        @test s.families == (:evolutionary,)
+        @test s.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_adaptive_de_rand_1_bin()) == s
+
+        s_gss = OptimizationBase.SciMLBase.alg_spec(BBO_generating_set_search)
+        @test s_gss.families == (:direct_search,)
+        @test s_gss.stochastic === true
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_random_search).families == (:random_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_probabilistic_descent).families == (:direct_search,)
+        @test OptimizationBase.SciMLBase.alg_spec(BBO_simultaneous_perturbation_stochastic_approximation).families ==
+            (:stochastic_approximation,)
     end
 end

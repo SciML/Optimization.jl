@@ -474,3 +474,30 @@ end
         @test sol.u ≈ [1.0, 1.0]
     end
 end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        for (T, expected_id) in (
+                (Optim.LBFGS, :optim_lbfgs),
+                (Optim.BFGS, :optim_bfgs),
+                (Optim.ConjugateGradient, :optim_conjugate_gradient),
+                (Optim.Newton, :optim_newton),
+                (Optim.NewtonTrustRegion, :optim_newton_trust_region),
+                (Optim.KrylovTrustRegion, :optim_krylov_trust_region),
+                (Optim.NelderMead, :optim_nelder_mead),
+                (Optim.SimulatedAnnealing, :optim_simulated_annealing),
+                (Optim.ParticleSwarm, :optim_particle_swarm),
+                (Optim.SAMIN, :optim_samin),
+                (Optim.IPNewton, :optim_ipnewton),
+            )
+            s = SciMLBase.alg_spec(T)
+            @test s isa SciMLBase.OptimizationAlgSpec
+            @test s.id === expected_id
+            alg = s.constructor === nothing ? T() : s.constructor()
+            @test SciMLBase.alg_spec(alg) == s
+        end
+        s_ipn = SciMLBase.alg_spec(Optim.IPNewton())
+        @test :constrained_only in s_ipn.tags
+        @test s_ipn.extra.requires_constraints === true
+    end
+end
