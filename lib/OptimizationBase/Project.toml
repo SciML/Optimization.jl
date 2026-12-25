@@ -1,6 +1,6 @@
 name = "OptimizationBase"
 uuid = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
-version = "5.11.1"
+version = "5.11.2"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
 
 [deps]
@@ -47,7 +47,7 @@ ADTypes = "1.22"
 ArrayInterface = "7.25"
 ChainRulesCore = "1.26"
 DifferentiationInterface = "0.7.18"
-DocStringExtensions = "0.9.5"
+DocStringExtensions = "0.9.5, 0.10"
 Enzyme = "0.13.162"
 FastClosures = "0.3"
 FiniteDiff = "2.31"
