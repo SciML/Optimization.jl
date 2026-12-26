@@ -302,8 +302,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
         )
     end
 
+    # Keep Optim's options independent of the objective type when there is no user callback.
+    callback = cache.callback === OptimizationBase.DEFAULT_CALLBACK ? nothing : _cb
     opt_args = __map_optimizer_args(
-        cache, cache.opt; callback = _cb,
+        cache, cache.opt; callback,
         cache.solver_args.maxiters,
         cache.solver_args.maxtime,
         cache.solver_args.abstol,
