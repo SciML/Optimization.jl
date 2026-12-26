@@ -108,8 +108,9 @@ include("function.jl")
 include("utils.jl")
 include("state.jl")
 include("despecialize.jl")
+include("state_saving.jl")
 
-export solve, OptimizationCache, DEFAULT_CALLBACK, DEFAULT_DATA
+export solve, OptimizationCache, DEFAULT_CALLBACK, DEFAULT_DATA, state_trajectory
 export IncompatibleOptimizerError, OptimizerMissingError
 export OptimizationVerbosity
 

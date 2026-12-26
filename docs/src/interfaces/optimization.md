@@ -56,3 +56,9 @@ OptimizationBase.DespecializedDataIterator
 OptimizationBase.DespecializedCallback
 OptimizationBase.despecialize_callback
 ```
+
+## State Saving Internals
+
+```@docs
+OptimizationBase.StateSavingCallback
+```
