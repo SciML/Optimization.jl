@@ -195,23 +195,14 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     opt_res = Metaheuristics.optimize(_loss, opt_bounds, cache.opt)
     t1 = time()
     stats = OptimizationBase.OptimizationStats(; time = t1 - t0)
-    sol_u, sol_obj = if multiobjective
-        front = _metaheuristics_pareto_entries(opt_res, h_tol)
-        if !isempty(front)
-            front[1].u, front[1].objective
-        else
-            _finite_backend_representative(opt_res)
-        end
+    if multiobjective
+        entry = first(_metaheuristics_pareto_entries(opt_res, h_tol))
+        sol_u, sol_obj = entry.u, entry.objective
+        cache = _with_pareto_h_tol(cache, h_tol)
     else
-        Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
+        sol_u, sol_obj = Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
     end
-    sol_cache = multiobjective ? _with_pareto_h_tol(cache, h_tol) : cache
-    return SciMLBase.build_solution(
-        sol_cache, cache.opt,
-        sol_u,
-        sol_obj; original = opt_res,
-        stats
-    )
+    return SciMLBase.build_solution(cache, cache.opt, sol_u, sol_obj; original = opt_res, stats)
 end
 
 # The solution keeps the feasibility tolerance of the solve that produced it, so that
@@ -225,112 +216,54 @@ function _with_pareto_h_tol(cache::OptimizationCache, h_tol)
     )
 end
 
-function _dominates(a, b, minimizing::Bool)
-    length(a) == length(b) ||
-        throw(ArgumentError("Objective vectors must have the same length."))
-    strictly_better = false
-    for (ai, bi) in zip(a, b)
-        if minimizing
-            ai > bi && return false
-            ai < bi && (strictly_better = true)
-        else
-            ai < bi && return false
-            ai > bi && (strictly_better = true)
-        end
-    end
-    return strictly_better
-end
+_finite_candidate(indiv) =
+    all(isfinite, Metaheuristics.get_position(indiv)) && all(isfinite, Metaheuristics.fval(indiv))
 
-_allfinite(x::Number) = isfinite(x)
-_allfinite(x) = all(isfinite, x)
-_finite_entry(entry) = _allfinite(entry.u) && _allfinite(entry.objective)
-
-function _nondominated_entries(entries, minimizing::Bool)
-    finite_entries = filter(_finite_entry, entries)
-    kept = empty(finite_entries)
-    for (i, candidate) in pairs(finite_entries)
-        dominated = false
-        for (j, other) in pairs(finite_entries)
-            i == j && continue
-            if _dominates(other.objective, candidate.objective, minimizing)
-                dominated = true
-                break
-            end
-        end
-        if !dominated &&
-                !any(e -> e.u == candidate.u && e.objective == candidate.objective, kept)
-            push!(kept, candidate)
-        end
-    end
-    return kept
-end
+_pareto_entry(indiv) =
+    (; u = copy(Metaheuristics.get_position(indiv)), objective = copy(Metaheuristics.fval(indiv)))
 
 function _mh_constraint_violation(indiv, h_tol)
     g = Metaheuristics.gval(indiv)
     h = Metaheuristics.hval(indiv)
-    isempty(g) && isempty(h) && return 0.0
-    sum_g = 0.0
-    for gi in g
-        isnan(gi) && return Inf
-        if gi > 0
-            sum_g += float(gi)
-        end
+    all(isfinite, h) || return Inf
+    sum_g = foldl((total, gi) -> total + max(0.0, gi), g; init = 0.0)
+    sum_h = foldl((total, hi) -> isapprox(hi, 0.0; atol = h_tol) ? total : total + abs(hi), h; init = 0.0)
+    return isnan(sum_g) ? Inf : sum_g / max(length(g), 1) + sum_h / max(length(h), 1)
+end
+
+function _dominates(a, b)
+    length(a) == length(b) ||
+        throw(ArgumentError(lazy"Objective vectors must have the same length."))
+    strictly_better = false
+    for (ai, bi) in zip(a, b)
+        ai > bi && return false
+        strictly_better |= ai < bi
     end
-    sum_h = 0.0
-    for hi in h
-        isfinite(hi) || return Inf
-        if !isapprox(hi, 0.0; atol = h_tol)
-            sum_h += abs(float(hi))
-        end
-    end
-    return sum_g / max(length(g), 1) + sum_h / max(length(h), 1)
+    return strictly_better
 end
 
 function _metaheuristics_pareto_entries(opt_res, h_tol)
-    pop = opt_res.population
-    isempty(pop) && return NamedTuple[]
-    entries = map(pop) do indiv
-        raw_u = Metaheuristics.get_position(indiv)
-        raw_f = Metaheuristics.fval(indiv)
-        (;
-            u = copy(raw_u),
-            objective = raw_f isa AbstractArray ? copy(raw_f) : raw_f,
-        )
-    end
-    violations = [_mh_constraint_violation(indiv, h_tol) for indiv in pop]
-    finite_idx = findall(i -> _finite_entry(entries[i]), eachindex(entries))
-    isempty(finite_idx) && return empty(entries)
-    feas_idx = filter(i -> iszero(violations[i]), finite_idx)
-    selected_idx = if !isempty(feas_idx)
-        feas_idx
-    else
-        finite_vio_idx = filter(i -> isfinite(violations[i]), finite_idx)
-        if !isempty(finite_vio_idx)
-            min_v = minimum(violations[i] for i in finite_vio_idx)
-            filter(i -> violations[i] == min_v, finite_vio_idx)
-        else
-            finite_idx
+    population = filter(_finite_candidate, opt_res.population)
+    if isempty(population)
+        best = opt_res.best_sol
+        if isnothing(best) || !_finite_candidate(best)
+            throw(ArgumentError(lazy"Metaheuristics did not return a finite decision vector with a finite objective value."))
         end
+        return [_pareto_entry(best)]
     end
-    return _nondominated_entries(entries[selected_idx], true)
-end
 
-function _finite_backend_representative(opt_res)
-    if !isnothing(opt_res.best_sol)
-        u = Metaheuristics.get_position(opt_res.best_sol)
-        objective = Metaheuristics.fval(opt_res.best_sol)
-        if _allfinite(u) && _allfinite(objective)
-            return copy(u), objective isa AbstractArray ? copy(objective) : objective
-        end
+    # Compare objectives only after selecting the lowest-violation candidates
+    # using the solve-time tolerance.
+    violations = map(indiv -> _mh_constraint_violation(indiv, h_tol), population)
+    candidates = population[findall(==(minimum(violations)), violations)]
+    objectives = Metaheuristics.fval.(candidates)
+    front = findall(f -> !any(other -> _dominates(other, f), objectives), objectives)
+    entries = map(_pareto_entry, candidates[front])
+    kept = empty(entries)
+    for entry in entries
+        any(==(entry), kept) || push!(kept, entry)
     end
-    for indiv in opt_res.population
-        u = Metaheuristics.get_position(indiv)
-        objective = Metaheuristics.fval(indiv)
-        if _allfinite(u) && _allfinite(objective)
-            return copy(u), objective isa AbstractArray ? copy(objective) : objective
-        end
-    end
-    throw(ArgumentError("Metaheuristics did not return a finite decision vector with a finite objective value."))
+    return kept
 end
 
 function OptimizationBase.pareto_solutions(sol, alg::Metaheuristics.AbstractAlgorithm)
@@ -339,12 +272,7 @@ function OptimizationBase.pareto_solutions(sol, alg::Metaheuristics.AbstractAlgo
         return [(; u = sol.u, objective = sol.objective)]
     end
     h_tol = get(sol.cache.solver_args, :pareto_h_tol, alg.options.h_tol)
-    front = _metaheuristics_pareto_entries(sol.original, h_tol)
-    if !isempty(front)
-        return front
-    end
-    u, objective = _finite_backend_representative(sol.original)
-    return [(; u, objective)]
+    return _metaheuristics_pareto_entries(sol.original, h_tol)
 end
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
