@@ -49,6 +49,7 @@ pages = [
         "Optim.jl" => "optimization_packages/optim.md",
         "Optimisers.jl" => "optimization_packages/optimisers.md",
         "Polyalgorithms.jl" => "optimization_packages/polyopt.md",
+        "PolyStep.jl" => "optimization_packages/polystep.md",
         "PRIMA.jl" => "optimization_packages/prima.md",
         "PyCMA.jl" => "optimization_packages/pycma.md",
         "QuadDIRECT.jl" => "optimization_packages/quaddirect.md",
