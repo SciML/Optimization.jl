@@ -101,7 +101,7 @@ function __map_optimizer_args!(
             error("Set $(j.first) by directly passing it to Information Structure which is passed to $(typeof(opt)) algorithms when calling solve().")
         elseif j.first .∈ Ref(propertynames(Metaheuristics.Options()))
             setproperty!(opt.options, j.first, j.second)
-        elseif j.first == :use_initial
+        elseif j.first in (:use_initial, :pareto_h_tol)
             continue
         else
             error("$(j.first) keyword is not a valid option for $(typeof(opt).super) algorithm.")
@@ -184,21 +184,95 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
 
     # `optimize` resumes from `opt.status`, which can lie outside this problem.
     cache.opt.status = Metaheuristics.State(nothing, [])
+    multiobjective = isa(f, MultiObjectiveOptimizationFunction)
 
     if cache.solver_args.use_initial
         initial_population!(cache.opt, cache, opt_bounds, _loss)
     end
+    h_tol = cache.opt.options.h_tol
 
     t0 = time()
     opt_res = Metaheuristics.optimize(_loss, opt_bounds, cache.opt)
     t1 = time()
     stats = OptimizationBase.OptimizationStats(; time = t1 - t0)
-    return SciMLBase.build_solution(
-        cache, cache.opt,
-        Metaheuristics.minimizer(opt_res),
-        Metaheuristics.minimum(opt_res); original = opt_res,
-        stats
+    if multiobjective
+        entry = first(_metaheuristics_pareto_entries(opt_res, h_tol))
+        sol_u, sol_obj = entry.u, entry.objective
+        cache = _with_pareto_h_tol(cache, h_tol)
+    else
+        sol_u, sol_obj = Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
+    end
+    return SciMLBase.build_solution(cache, cache.opt, sol_u, sol_obj; original = opt_res, stats)
+end
+
+# The solution keeps the feasibility tolerance of the solve that produced it, so that
+# editing or reusing the algorithm afterwards does not change an old Pareto front.
+function _with_pareto_h_tol(cache::OptimizationCache, h_tol)
+    return OptimizationCache(
+        cache.opt, cache.f, cache.reinit_cache, cache.lb, cache.ub, cache.lcons,
+        cache.ucons, cache.sense, cache.progress, cache.callback, cache.manifold,
+        cache.analysis_results, merge(cache.solver_args, (; pareto_h_tol = h_tol)),
+        cache.verbose, cache.prob
     )
+end
+
+_finite_candidate(indiv) =
+    all(isfinite, Metaheuristics.get_position(indiv)) && all(isfinite, Metaheuristics.fval(indiv))
+
+_pareto_entry(indiv) =
+    (; u = copy(Metaheuristics.get_position(indiv)), objective = copy(Metaheuristics.fval(indiv)))
+
+function _mh_constraint_violation(indiv, h_tol)
+    g = Metaheuristics.gval(indiv)
+    h = Metaheuristics.hval(indiv)
+    all(isfinite, h) || return Inf
+    sum_g = foldl((total, gi) -> total + max(0.0, gi), g; init = 0.0)
+    sum_h = foldl((total, hi) -> isapprox(hi, 0.0; atol = h_tol) ? total : total + abs(hi), h; init = 0.0)
+    return isnan(sum_g) ? Inf : sum_g / max(length(g), 1) + sum_h / max(length(h), 1)
+end
+
+function _dominates(a, b)
+    length(a) == length(b) ||
+        throw(ArgumentError(lazy"Objective vectors must have the same length."))
+    strictly_better = false
+    for (ai, bi) in zip(a, b)
+        ai > bi && return false
+        strictly_better |= ai < bi
+    end
+    return strictly_better
+end
+
+function _metaheuristics_pareto_entries(opt_res, h_tol)
+    population = filter(_finite_candidate, opt_res.population)
+    if isempty(population)
+        best = opt_res.best_sol
+        if isnothing(best) || !_finite_candidate(best)
+            throw(ArgumentError(lazy"Metaheuristics did not return a finite decision vector with a finite objective value."))
+        end
+        return [_pareto_entry(best)]
+    end
+
+    # Compare objectives only after selecting the lowest-violation candidates
+    # using the solve-time tolerance.
+    violations = map(indiv -> _mh_constraint_violation(indiv, h_tol), population)
+    candidates = population[findall(==(minimum(violations)), violations)]
+    objectives = Metaheuristics.fval.(candidates)
+    front = findall(f -> !any(other -> _dominates(other, f), objectives), objectives)
+    entries = map(_pareto_entry, candidates[front])
+    kept = empty(entries)
+    for entry in entries
+        any(==(entry), kept) || push!(kept, entry)
+    end
+    return kept
+end
+
+function OptimizationBase.pareto_solutions(sol, alg::Metaheuristics.AbstractAlgorithm)
+    if isnothing(sol.cache) || !(sol.cache.f isa MultiObjectiveOptimizationFunction) ||
+            isnothing(sol.original)
+        return [(; u = sol.u, objective = sol.objective)]
+    end
+    h_tol = get(sol.cache.solver_args, :pareto_h_tol, alg.options.h_tol)
+    return _metaheuristics_pareto_entries(sol.original, h_tol)
 end
 
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
