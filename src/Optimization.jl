@@ -20,9 +20,6 @@ import SciMLBase: SciMLBase
 import ADTypes: ADTypes
 
 import Logging: Logging
-import ConsoleProgressMonitor: ConsoleProgressMonitor
-import TerminalLoggers: TerminalLoggers
-import LoggingExtras: LoggingExtras
 import ArrayInterface: ArrayInterface
 import Base.Iterators: Iterators
 import SparseArrays: SparseArrays
