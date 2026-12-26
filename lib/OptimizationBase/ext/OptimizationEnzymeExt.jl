@@ -31,18 +31,6 @@ function inner_grad(mode::Mode, θ, bθ, f, p) where {Mode}
     return nothing
 end
 
-function hv_f2_alloc(mode::Mode, xdup, f, p) where {Mode}
-    Enzyme.autodiff(
-        mode,
-        Const(firstapply),
-        Active,
-        Const(f),
-        xdup,
-        Const(p)
-    )
-    return xdup
-end
-
 function inner_cons(x, fcons, p, num_cons::Int, i::Int)
     res = zeros(eltype(x), num_cons)
     fcons(res, x, p)
