@@ -1,6 +1,7 @@
 using SafeTestsets, Test
 
 @testset "OptimizationBase AD" begin
+    include("fgh_user_callbacks.jl")
     include("enzyme_lagrangian_hessian.jl")
     include("enzyme_oop_hessian_products.jl")
     @safetestset "despecialize: Enzyme" include("despecialize_enzyme.jl")
