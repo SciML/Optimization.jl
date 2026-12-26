@@ -222,3 +222,22 @@ function SciMLBase.build_solution(cache::OptimizationCache, alg, u, objective; k
         cache, alg, u, objective; kwargs...
     )
 end
+
+"""
+    pareto_solutions(sol::AbstractOptimizationSolution)
+
+Return the non-dominated Pareto front entries stored in `sol` as a vector of
+named tuples `(; u, objective)`, pairing each decision vector `u` with its
+corresponding objective value `objective`.
+
+For single-objective solutions or solver backends without a specialized
+multi-objective adapter, this returns `[(; u = sol.u, objective = sol.objective)]`.
+
+Solver packages specialize `OptimizationBase.pareto_solutions(sol, alg)` on
+their algorithm type `alg`.
+"""
+pareto_solutions(sol::SciMLBase.AbstractOptimizationSolution) = pareto_solutions(sol, sol.alg)
+
+function pareto_solutions(sol, alg)
+    return [(; u = sol.u, objective = sol.objective)]
+end
