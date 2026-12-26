@@ -226,6 +226,227 @@ using Random
             @test sol_3.objective == multi_obj_func_3(sol_3.u, nothing)
             @test sol_3.objective[2] ≈ 1 - sqrt(sol_3.objective[1]) atol = 1.0e-3
         end
+
+        function test_dominates(a, b, minimizing::Bool)
+            strictly_better = false
+            for (ai, bi) in zip(a, b)
+                if minimizing
+                    ai > bi && return false
+                    ai < bi && (strictly_better = true)
+                else
+                    ai < bi && return false
+                    ai > bi && (strictly_better = true)
+                end
+            end
+            return strictly_better
+        end
+
+        function test_all_nondominated(front, minimizing::Bool)
+            for i in eachindex(front), j in eachindex(front)
+                i == j && continue
+                test_dominates(front[j].objective, front[i].objective, minimizing) &&
+                    return false
+            end
+            return true
+        end
+
+        @testset "pareto_solutions fallback and clash check" begin
+            @test pareto_solutions === OptimizationBase.pareto_solutions
+            @test isdefined(BlackBoxOptim, :pareto_frontier)
+
+            Random.seed!(1234)
+            prob_so = OptimizationBase.OptimizationProblem(
+                optprob, x0, _p; lb = [-1.0, -1.0], ub = [0.8, 0.8]
+            )
+            sol_so = solve(prob_so, BBO_adaptive_de_rand_1_bin_radiuslimited())
+            @test 10 * sol_so.objective < l1
+            @test pareto_solutions(sol_so) == [(; u = sol_so.u, objective = sol_so.objective)]
+        end
+
+        @testset "Independent callback payload re-evaluation" begin
+            Random.seed!(1234)
+            scalar_cb_records = Tuple{Vector{Float64}, Float64, Float64}[]
+            prob_so = OptimizationBase.OptimizationProblem(
+                optprob, x0, _p; lb = [-1.0, -1.0], ub = [0.8, 0.8]
+            )
+            sol_so = solve(
+                prob_so, BBO_adaptive_de_rand_1_bin_radiuslimited();
+                maxiters = 200,
+                callback = (state, fitness) -> begin
+                    push!(scalar_cb_records, (copy(state.u), state.objective, fitness))
+                    return false
+                end
+            )
+            @test !isempty(scalar_cb_records)
+            for (u_cb, obj_cb, fit_cb) in scalar_cb_records
+                @test obj_cb == fit_cb
+                @test obj_cb == rosenbrock(u_cb, _p)
+            end
+
+            zdt1_cb = (x, p) -> begin
+                f1 = x[1]
+                g = 1 + 9 * sum(x[2:end]) / (length(x) - 1)
+                return (f1, g * (1 - sqrt(f1 / g)))
+            end
+            moo_cb_records = Tuple{Vector{Float64}, NTuple{2, Float64}, NTuple{2, Float64}}[]
+            prob_moo = OptimizationBase.OptimizationProblem(
+                MultiObjectiveOptimizationFunction(zdt1_cb), [0.25, 0.25];
+                lb = zeros(2), ub = ones(2)
+            )
+            Random.seed!(1234)
+            solve(
+                prob_moo, opt;
+                NumDimensions = 2,
+                MaxSteps = 500,
+                FitnessScheme = ParetoFitnessScheme{2}(is_minimizing = true),
+                callback = (state, fitness) -> begin
+                    push!(moo_cb_records, (copy(state.u), state.objective, fitness))
+                    return false
+                end
+            )
+            @test !isempty(moo_cb_records)
+            for (u_cb, obj_cb, fit_cb) in moo_cb_records
+                @test obj_cb == fit_cb
+                @test obj_cb == zdt1_cb(u_cb, nothing)
+            end
+        end
+
+        @testset "init/reinit!/solve! interleaving with and without callbacks" begin
+            param_moo(x, p) = (x[1] + p[1], 1 - sqrt(x[1]) + p[2] * x[2])
+            p1 = [0.0, 1.0]
+            p2 = [1.0, 2.0]
+            mof_param = MultiObjectiveOptimizationFunction(param_moo)
+            prob_param = OptimizationBase.OptimizationProblem(
+                mof_param, [0.25, 0.25], p1; lb = zeros(2), ub = ones(2)
+            )
+
+            # Without explicit callback (DEFAULT_CALLBACK)
+            Random.seed!(1234)
+            cache = init(
+                prob_param, opt;
+                NumDimensions = 2,
+                MaxSteps = 500,
+                FitnessScheme = ParetoFitnessScheme{2}(is_minimizing = true)
+            )
+            sol1 = solve!(cache)
+            front1 = pareto_solutions(sol1)
+            @test !isempty(front1)
+            @test all(e -> e.objective == param_moo(e.u, p1), front1)
+            @test all(e -> all(zeros(2) .<= e.u .<= ones(2)), front1)
+            @test test_all_nondominated(front1, true)
+
+            OptimizationBase.SciMLBase.reinit!(cache; p = p2, u0 = [0.5, 0.5])
+            sol2 = solve!(cache)
+            front2 = pareto_solutions(sol2)
+            @test !isempty(front2)
+            @test all(e -> e.objective == param_moo(e.u, p2), front2)
+            @test all(e -> all(zeros(2) .<= e.u .<= ones(2)), front2)
+            @test test_all_nondominated(front2, true)
+            @test sol2.objective[1] >= 1.0
+            @test sol1.objective[1] < 1.0
+
+            # With explicit callback
+            cb_records = Tuple{Vector{Float64}, Vector{Float64}, NTuple{2, Float64}}[]
+            cb_reinit = (state, fitness) -> begin
+                push!(cb_records, (copy(state.p), copy(state.u), state.objective))
+                @test state.objective == fitness
+                return false
+            end
+            Random.seed!(1234)
+            cache_cb = init(
+                prob_param, opt;
+                NumDimensions = 2,
+                MaxSteps = 500,
+                FitnessScheme = ParetoFitnessScheme{2}(is_minimizing = true),
+                callback = cb_reinit
+            )
+            sol1_cb = solve!(cache_cb)
+            n1 = length(cb_records)
+            @test n1 > 0
+            @test all(r -> r[1] == p1 && r[3] == param_moo(r[2], p1), cb_records)
+            @test all(e -> e.objective == param_moo(e.u, p1), pareto_solutions(sol1_cb))
+
+            OptimizationBase.SciMLBase.reinit!(cache_cb; p = p2, u0 = [0.5, 0.5])
+            sol2_cb = solve!(cache_cb)
+            @test length(cb_records) > n1
+            @test all(
+                r -> r[1] == p2 && r[3] == param_moo(r[2], p2),
+                cb_records[(n1 + 1):end]
+            )
+            @test all(e -> e.objective == param_moo(e.u, p2), pareto_solutions(sol2_cb))
+        end
+
+        @testset "Caller-supplied maximizing FitnessScheme preserved" begin
+            max_moo(x, p) = (x[1], 1.0 - x[1]^2 - x[2])
+            mof_max = MultiObjectiveOptimizationFunction(max_moo)
+            prob_max = OptimizationBase.OptimizationProblem(
+                mof_max, [0.25, 0.25]; lb = zeros(2), ub = ones(2)
+            )
+            scheme = ParetoFitnessScheme{2}(is_minimizing = false)
+            Random.seed!(1234)
+            sol_max = solve(
+                prob_max, opt;
+                NumDimensions = 2,
+                MaxSteps = 3000,
+                FitnessScheme = scheme
+            )
+            @test !BlackBoxOptim.is_minimizing(BlackBoxOptim.fitness_scheme(sol_max.original))
+            front_max = pareto_solutions(sol_max)
+            @test length(front_max) >= 5
+            @test all(e -> all(zeros(2) .<= e.u .<= ones(2)), front_max)
+            @test all(e -> all(isfinite, e.objective), front_max)
+            @test all(e -> e.objective == max_moo(e.u, nothing), front_max)
+            @test test_all_nondominated(front_max, false)
+            max_err = maximum(
+                abs(e.objective[2] - (1.0 - e.objective[1]^2)) for e in front_max
+            )
+            @test max_err < 0.05
+            f1s = [e.objective[1] for e in front_max]
+            @test maximum(f1s) - minimum(f1s) > 0.5
+        end
+
+        @testset "Seeded bounded ZDT1 Pareto front accuracy and immutability" begin
+            function zdt1(x, p)
+                f1 = x[1]
+                g = 1 + 9 * sum(x[2:end]) / (length(x) - 1)
+                f2 = g * (1 - sqrt(f1 / g))
+                return (f1, f2)
+            end
+            zdt_lb = zeros(2)
+            zdt_ub = ones(2)
+            prob_zdt = OptimizationBase.OptimizationProblem(
+                MultiObjectiveOptimizationFunction(zdt1), [0.25, 0.25];
+                lb = zdt_lb, ub = zdt_ub
+            )
+            Random.seed!(1234)
+            sol_zdt = solve(
+                prob_zdt, opt;
+                NumDimensions = 2,
+                MaxSteps = 5000,
+                FitnessScheme = ParetoFitnessScheme{2}(is_minimizing = true)
+            )
+            @test sol_zdt.u == BlackBoxOptim.best_candidate(sol_zdt.original)
+            @test sol_zdt.objective == BlackBoxOptim.best_fitness(sol_zdt.original)
+
+            front = pareto_solutions(sol_zdt)
+            @test length(front) >= 5
+            @test all(
+                e -> all(zdt_lb .<= e.u .<= zdt_ub) && all(isfinite, e.objective),
+                front
+            )
+            @test all(e -> e.objective == zdt1(e.u, nothing), front)
+            @test test_all_nondominated(front, true)
+            @test maximum(
+                abs(e.objective[2] - (1 - sqrt(e.objective[1]))) for e in front
+            ) < 0.05
+            f1s = [e.objective[1] for e in front]
+            @test maximum(f1s) - minimum(f1s) > 0.5
+
+            # Mutating returned decision vector does not mutate sol.original archive
+            orig_first = front[1].u[1]
+            front[1].u[1] += 10.0
+            @test pareto_solutions(sol_zdt)[1].u[1] == orig_first
+        end
     end
 end
 

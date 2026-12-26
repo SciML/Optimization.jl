@@ -13,7 +13,7 @@ import Reexport: Reexport, @reexport
     MultiObjectiveOptimizationFunction, NoAD, ObjSense, OptimizationCache,
     OptimizationFunction, OptimizationProblem, OptimizationSolution, OptimizationStats,
     OptimizationVerbosity, OptimizerMissingError, ReturnCode, allowsbounds, allowscallback,
-    allowsconstraints, init, lag_hess_structure, remake, requiresbounds, requiresconshess,
+    allowsconstraints, init, lag_hess_structure, pareto_solutions, remake, requiresbounds, requiresconshess,
     requiresconsjac, requiresconstraints, requiresgradient, requireshessian, solve, solve!,
     successful_retcode
 import SciMLBase: SciMLBase
