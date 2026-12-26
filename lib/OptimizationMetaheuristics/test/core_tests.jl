@@ -1,6 +1,15 @@
 using OptimizationMetaheuristics, OptimizationBase, Random
 using Test
 
+struct ProviderRNG <: Random.AbstractRNG
+    provider::Module
+    rng::Random.Xoshiro
+end
+Random.rng_native_52(::ProviderRNG) = UInt64
+for T in (Bool, Int8, Int16, Int32, Int64, Int128, UInt8, UInt16, UInt32, UInt64, UInt128)
+    @eval Random.rand(r::ProviderRNG, sp::Random.SamplerType{$T}) = rand(r.rng, sp)
+end
+
 Random.seed!(42)
 @testset "OptimizationMetaheuristics.jl" begin
     rosenbrock(x, p) = (p[1] - x[1])^2 + p[2] * (x[2] - x[1]^2)^2
@@ -358,6 +367,75 @@ Random.seed!(42)
         front_relaxed = pareto_solutions(sol_relaxed)
         @test length(front_relaxed) > length(front_snapshot)
         @test pareto_solutions(sol_snapshot) == front_snapshot
+
+        sol_reuse = solve(prob_eq, alg_snapshot)
+        front_reuse = pareto_solutions(sol_reuse)
+        sol_reused = solve(prob_eq, sol_reuse.alg; h_tol = 0.0)
+        @test pareto_solutions(sol_reuse) == front_reuse
+        @test length(pareto_solutions(sol_reused)) == 1
+        sol_reuse.alg.options.h_tol = 0.5
+        @test pareto_solutions(sol_reuse) == front_reuse
+    end
+
+    @testset "Infinite inequality values follow the backend ordering" begin
+        log_moo(x, p) = ([x[1], x[1]], [log(x[1])], [0.0])
+        prob_log = OptimizationProblem(
+            MultiObjectiveOptimizationFunction(log_moo), [0.0]; lb = [0.0], ub = [1.0]
+        )
+        sol_log = solve(
+            prob_log,
+            NSGA2(options = Metaheuristics.Options(seed = 1, iterations = 1));
+            use_initial = true
+        )
+        @test sol_log.u == [0.0]
+        @test [0.0] in [e.u for e in pareto_solutions(sol_log)]
+
+        conditional_moo(x, p) = ([x[1], 1 - x[1]], [x[1] >= 0.5 ? -Inf : 1.0], [0.0])
+        prob_cond = OptimizationProblem(
+            MultiObjectiveOptimizationFunction(conditional_moo), [0.5];
+            lb = [0.0], ub = [1.0]
+        )
+        sol_cond = solve(
+            prob_cond,
+            NSGA2(options = Metaheuristics.Options(seed = 1, iterations = 1))
+        )
+        pop_x = [Metaheuristics.get_position(ind)[1] for ind in sol_cond.original.population]
+        @test any(>=(0.5), pop_x) && any(<(0.5), pop_x)
+        front_cond = pareto_solutions(sol_cond)
+        @test sol_cond.u[1] >= 0.5
+        @test all(e -> e.u[1] >= 0.5, front_cond)
+    end
+
+    @testset "MOO solution keeps the solved algorithm" begin
+        biobj_alg(x, p) = ([sum(abs2, x), sum(abs2, x .- 1)], [0.0], [0.0])
+        prob_alg = OptimizationProblem(
+            MultiObjectiveOptimizationFunction(biobj_alg), fill(0.5, 2);
+            lb = zeros(2), ub = ones(2)
+        )
+        alg_keep = NSGA2(options = Metaheuristics.Options(seed = 1, iterations = 5))
+        sol_keep = solve(prob_alg, alg_keep)
+        @test sol_keep.alg === alg_keep
+        @test sol_keep.alg.status === sol_keep.original
+        result = Metaheuristics.get_result(sol_keep.alg)
+        @test !isempty(result.population)
+        @test Metaheuristics.termination_status_message(sol_keep.alg) ==
+            Metaheuristics.termination_status_message(sol_keep.original)
+    end
+
+    @testset "Custom RNG" begin
+        biobj_rng(x, p) = ([sum(abs2, x), sum(abs2, x .- 1)], [0.0], [0.0])
+        prob_rng = OptimizationProblem(
+            MultiObjectiveOptimizationFunction(biobj_rng), fill(0.5, 2);
+            lb = zeros(2), ub = ones(2)
+        )
+        alg_rng = NSGA2(
+            options = Metaheuristics.Options(
+                rng = ProviderRNG(Random, Random.Xoshiro(1)), iterations = 5
+            )
+        )
+        sol_rng = solve(prob_rng, alg_rng)
+        @test all(isfinite, sol_rng.u)
+        @test !isempty(pareto_solutions(sol_rng))
     end
 
     @testset "reused optimizer starts inside the new bounds" begin

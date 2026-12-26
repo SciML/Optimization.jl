@@ -101,7 +101,7 @@ function __map_optimizer_args!(
             error("Set $(j.first) by directly passing it to Information Structure which is passed to $(typeof(opt)) algorithms when calling solve().")
         elseif j.first .∈ Ref(propertynames(Metaheuristics.Options()))
             setproperty!(opt.options, j.first, j.second)
-        elseif j.first == :use_initial
+        elseif j.first in (:use_initial, :pareto_h_tol)
             continue
         else
             error("$(j.first) keyword is not a valid option for $(typeof(opt).super) algorithm.")
@@ -189,14 +189,14 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     if cache.solver_args.use_initial
         initial_population!(cache.opt, cache, opt_bounds, _loss)
     end
-    sol_alg = multiobjective ? deepcopy(cache.opt) : cache.opt
+    h_tol = cache.opt.options.h_tol
 
     t0 = time()
     opt_res = Metaheuristics.optimize(_loss, opt_bounds, cache.opt)
     t1 = time()
     stats = OptimizationBase.OptimizationStats(; time = t1 - t0)
     sol_u, sol_obj = if multiobjective
-        front = _metaheuristics_pareto_entries(opt_res, sol_alg.options.h_tol)
+        front = _metaheuristics_pareto_entries(opt_res, h_tol)
         if !isempty(front)
             front[1].u, front[1].objective
         else
@@ -205,11 +205,23 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     else
         Metaheuristics.minimizer(opt_res), Metaheuristics.minimum(opt_res)
     end
+    sol_cache = multiobjective ? _with_pareto_h_tol(cache, h_tol) : cache
     return SciMLBase.build_solution(
-        cache, sol_alg,
+        sol_cache, cache.opt,
         sol_u,
         sol_obj; original = opt_res,
         stats
+    )
+end
+
+# The solution keeps the feasibility tolerance of the solve that produced it, so that
+# editing or reusing the algorithm afterwards does not change an old Pareto front.
+function _with_pareto_h_tol(cache::OptimizationCache, h_tol)
+    return OptimizationCache(
+        cache.opt, cache.f, cache.reinit_cache, cache.lb, cache.ub, cache.lcons,
+        cache.ucons, cache.sense, cache.progress, cache.callback, cache.manifold,
+        cache.analysis_results, merge(cache.solver_args, (; pareto_h_tol = h_tol)),
+        cache.verbose, cache.prob
     )
 end
 
@@ -259,7 +271,7 @@ function _mh_constraint_violation(indiv, h_tol)
     isempty(g) && isempty(h) && return 0.0
     sum_g = 0.0
     for gi in g
-        isfinite(gi) || return Inf
+        isnan(gi) && return Inf
         if gi > 0
             sum_g += float(gi)
         end
@@ -326,7 +338,8 @@ function OptimizationBase.pareto_solutions(sol, alg::Metaheuristics.AbstractAlgo
             isnothing(sol.original)
         return [(; u = sol.u, objective = sol.objective)]
     end
-    front = _metaheuristics_pareto_entries(sol.original, alg.options.h_tol)
+    h_tol = get(sol.cache.solver_args, :pareto_h_tol, alg.options.h_tol)
+    front = _metaheuristics_pareto_entries(sol.original, h_tol)
     if !isempty(front)
         return front
     end
