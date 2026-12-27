@@ -1,4 +1,4 @@
-using SciMLTesting, OptimizationMetaheuristics, JET, SciMLBase
+using SciMLTesting, OptimizationBase, OptimizationMetaheuristics, JET, SciMLBase
 using Test
 
 include(normpath(joinpath(@__DIR__, "..", "..", "..", "..", "test", "qa", "rendered_docs.jl")))
@@ -40,6 +40,7 @@ run_qa(
                 SciMLBase.requiresbounds,
                 SciMLBase.requiresconshess,
                 SciMLBase.requiresconsjac,
+                OptimizationBase.pareto_solutions,
             ],
         ),
     ),
