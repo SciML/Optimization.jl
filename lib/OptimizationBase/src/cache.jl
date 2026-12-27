@@ -132,7 +132,8 @@ function OptimizationCache(
         (SciMLBase.requireslagh(opt) && prob.f.lag_h === nothing)
 
     if !(
-            prob.f.adtype isa DifferentiationInterface.SecondOrder ||
+            prob.f.adtype isa SciMLBase.NoAD ||
+                prob.f.adtype isa DifferentiationInterface.SecondOrder ||
                 prob.f.adtype isa AutoSparse{<:DifferentiationInterface.SecondOrder} ||
                 prob.f.adtype isa AutoZygote || prob.f.adtype isa AutoReactant
         ) &&
