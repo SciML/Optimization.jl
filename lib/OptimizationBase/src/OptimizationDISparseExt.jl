@@ -378,7 +378,7 @@ function _instantiate_function(
                 return
             end
         end
-    elseif lag_h == true
+    elseif lag_h == true && f.cons !== nothing
         lag_h! = (H, θ, σ, λ, p = p) -> f.lag_h(H, θ, σ, λ, p)
     else
         lag_h! = nothing

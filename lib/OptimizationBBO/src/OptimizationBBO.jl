@@ -171,10 +171,12 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
 
     opt_setup = BlackBoxOptim.bbsetup(_loss; opt_args...)
 
-    if isnothing(cache.u0)
-        opt_res = BlackBoxOptim.bboptimize(opt_setup)
+    # RandomSearcher does not implement set_candidate! in BlackBoxOptim,
+    # so skip passing u0 (which bboptimize only uses to seed set_candidate!).
+    opt_res = if isnothing(cache.u0) || cache.opt.method === :random_search
+        BlackBoxOptim.bboptimize(opt_setup)
     else
-        opt_res = BlackBoxOptim.bboptimize(opt_setup, cache.u0)
+        BlackBoxOptim.bboptimize(opt_setup, cache.u0)
     end
 
     if cache.progress
@@ -197,6 +199,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: BBO}
         retcode = opt_ret,
         stats
     )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
 end
 
 end

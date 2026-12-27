@@ -1,7 +1,7 @@
 name = "OptimizationNOMAD"
 uuid = "2cab0595-8222-4775-b714-9828e6a9e01b"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
-version = "0.3.13"
+version = "0.3.14"
 [deps]
 NOMAD = "02130f1c-4665-5b79-af82-ff1385104aa0"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
@@ -29,7 +29,7 @@ OptimizationBase = "5.5.0"
 Pkg = "1"
 Reexport = "1.2"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SciMLLogging = "2"
 SciMLTesting = "2.8"
 Test = "1.10"

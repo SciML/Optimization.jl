@@ -188,3 +188,20 @@ Random.seed!(1234)
         end
     end
 end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        for (T, expected_id) in (
+                (Evolutionary.GA, :evolutionary_ga),
+                (Evolutionary.DE, :evolutionary_de),
+                (Evolutionary.ES, :evolutionary_es),
+                (Evolutionary.CMAES, :evolutionary_cmaes),
+            )
+            s = OptimizationBase.SciMLBase.alg_spec(T)
+            @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+            @test s.id === expected_id
+            @test s.global_opt === true
+            @test OptimizationBase.SciMLBase.alg_spec(T()) == s
+        end
+    end
+end
