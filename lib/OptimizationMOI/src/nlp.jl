@@ -263,7 +263,16 @@ function MOI.initialize(
     return
 end
 
+# MOI passes a flat primal vector. Restore the structure used to prepare derivatives.
+function _moi_primal(evaluator::MOIOptimizationNLPEvaluator, x)
+    return _moi_primal(getfield(evaluator, :reinit_cache).u0, x)
+end
+
+_moi_primal(::Vector, x) = x
+_moi_primal(u0, x) = restructure(u0, x)
+
 function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
+    x = _moi_primal(evaluator, x)
     if evaluator.callback === nothing
         return evaluator.f(x, evaluator.p)
     else
@@ -281,7 +290,7 @@ function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
 end
 
 function MOI.eval_constraint(evaluator::MOIOptimizationNLPEvaluator, g, x)
-    evaluator.f.cons(g, x)
+    evaluator.f.cons(g, _moi_primal(evaluator, x))
     return
 end
 
@@ -293,7 +302,7 @@ function MOI.eval_objective_gradient(evaluator::MOIOptimizationNLPEvaluator, G, 
                 "If you are using the ModelingToolkit symbolic interface, pass the `grad` kwarg set to `true` in `OptimizationProblem`."
         )
     end
-    evaluator.f.grad(G, x)
+    evaluator.f.grad(G, _moi_primal(evaluator, x))
     return
 end
 
@@ -322,7 +331,7 @@ function MOI.eval_constraint_jacobian(evaluator::MOIOptimizationNLPEvaluator, j,
     # Get and cache the Jacobian object here once. `evaluator.J` calls
     # `getproperty`, which is expensive because it calls `fieldnames`.
     J = evaluator.J
-    evaluator.f.cons_j(J, x)
+    evaluator.f.cons_j(J, _moi_primal(evaluator, x))
     if J isa SparseMatrixCSC
         nnz = nonzeros(J)
         @assert length(j) == length(nnz)
@@ -338,6 +347,7 @@ end
 function MOI.eval_constraint_jacobian_product(
         evaluator::MOIOptimizationNLPEvaluator, y, x, w
     )
+    x = _moi_primal(evaluator, x)
     if evaluator.f.cons_jvp !== nothing
         evaluator.f.cons_jvp(y, x, w)
     elseif evaluator.f.cons_j !== nothing
@@ -356,6 +366,7 @@ function MOI.eval_constraint_jacobian_transpose_product(
         x,
         w
     )
+    x = _moi_primal(evaluator, x)
     if evaluator.f.cons_vjp !== nothing
         evaluator.f.cons_vjp(y, x, w)
     elseif evaluator.f.cons_j !== nothing
@@ -415,6 +426,7 @@ function MOI.eval_hessian_lagrangian(
         σ,
         μ
     ) where {T}
+    x = _moi_primal(evaluator, x)
     if evaluator.f.lag_h !== nothing
         evaluator.f.lag_h(h, x, σ, Vector(μ))
         return

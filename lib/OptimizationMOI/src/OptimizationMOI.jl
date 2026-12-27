@@ -5,6 +5,7 @@ using MathOptInterface: MathOptInterface
 using SciMLBase: SciMLBase, OptimizationFunction, OptimizationProblem, ReturnCode, init,
     reinit!, remake, solve, solve!
 import ADTypes
+using ArrayInterface: restructure
 using SciMLLogging: @SciMLMessage
 using SymbolicIndexingInterface: SymbolicIndexingInterface, parameter_index,
     parameter_symbols, parameter_values, variable_index, variable_symbols
