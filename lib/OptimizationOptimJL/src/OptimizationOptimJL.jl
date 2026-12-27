@@ -167,6 +167,13 @@ function __map_optimizer_args(
         mapped_args = (; mapped_args..., f_reltol = reltol)
     end
 
+    option_names = keys(mapped_args)
+    if !hasmethod(Optim.Options, Tuple{}, option_names)
+        unsupported = filter(name -> !hasmethod(Optim.Options, Tuple{}, (name,)), option_names)
+        solver = nameof(typeof(opt))
+        names = join(unsupported, ", ")
+        throw(ArgumentError(lazy"$solver does not support keyword argument(s): $names"))
+    end
     return Optim.Options(; mapped_args...)
 end
 
