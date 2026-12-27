@@ -1,4 +1,4 @@
-using SciMLTesting, OptimizationEvolutionary, JET, SciMLBase
+using SciMLTesting, OptimizationBase, OptimizationEvolutionary, JET, SciMLBase
 using Test
 
 include(normpath(joinpath(@__DIR__, "..", "..", "..", "..", "test", "qa", "rendered_docs.jl")))
@@ -32,6 +32,7 @@ run_qa(
                 SciMLBase.requiresconsjac,
                 SciMLBase.requiresgradient,
                 SciMLBase.requireshessian,
+                OptimizationBase.pareto_solutions,
             ],
         ),
     ),

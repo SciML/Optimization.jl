@@ -192,6 +192,55 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     end
 end
 
+function _dominates(a, b, minimizing::Bool)
+    length(a) == length(b) ||
+        throw(ArgumentError("Objective vectors must have the same length."))
+    strictly_better = false
+    for (ai, bi) in zip(a, b)
+        if minimizing
+            ai > bi && return false
+            ai < bi && (strictly_better = true)
+        else
+            ai < bi && return false
+            ai > bi && (strictly_better = true)
+        end
+    end
+    return strictly_better
+end
+
+function _nondominated_entries(entries, minimizing::Bool)
+    finite_entries = filter(e -> all(isfinite, e.objective), entries)
+    kept = empty(finite_entries)
+    for (i, candidate) in pairs(finite_entries)
+        dominated = false
+        for (j, other) in pairs(finite_entries)
+            i == j && continue
+            if _dominates(other.objective, candidate.objective, minimizing)
+                dominated = true
+                break
+            end
+        end
+        if !dominated &&
+                !any(e -> e.u == candidate.u && e.objective == candidate.objective, kept)
+            push!(kept, candidate)
+        end
+    end
+    return kept
+end
+
+function OptimizationBase.pareto_solutions(sol, ::Evolutionary.AbstractOptimizer)
+    if isnothing(sol.cache) || !(sol.cache.f isa MultiObjectiveOptimizationFunction) ||
+            isempty(sol.u)
+        return [(; u = sol.u, objective = sol.objective)]
+    end
+    entries = map(sol.u) do u
+        obj = sol.cache.f(u, sol.cache.p)
+        (; u = copy(u), objective = obj isa AbstractArray ? copy(obj) : obj)
+    end
+    front = _nondominated_entries(entries, true)
+    return isempty(front) ? [first(entries)] : front
+end
+
 if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
     include("alg_specs.jl")
 end
