@@ -119,12 +119,12 @@ function _solve_moi(cache::MOIOptimizationCache)
     if !isnothing(cache.cons_expr)
         for cons_expr in cache.cons_expr
             expr = _replace_parameter_indices!(
-                repl_getindex!(deepcopy(cons_expr.args[2])), # f(x) == 0 or f(x) <= 0
+                repl_getindex!(deepcopy(cons_expr.args[2])),
                 cache.p
             )
             expr = fixpoint_simplify_and_expand!(expr)
             func, c = try
-                get_moi_function(expr) # find: f(x) + c == 0 or f(x) + c <= 0
+                get_moi_function(expr)
             catch e
                 if e isa MalformedExprException
                     rethrow(e)
@@ -137,6 +137,8 @@ function _solve_moi(cache::MOIOptimizationCache)
                 MOI.add_constraint(opt_setup, func, MOI.EqualTo(Float64(-c)))
             elseif is_leq(cons_expr)
                 MOI.add_constraint(opt_setup, func, MOI.LessThan(Float64(-c)))
+            elseif cons_expr.args[1] === :(>=)
+                MOI.add_constraint(opt_setup, func, MOI.GreaterThan(Float64(cons_expr.args[3] - c)))
             else
                 throw(MalformedExprException("$expr"))
             end
