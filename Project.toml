@@ -1,6 +1,6 @@
 name = "Optimization"
 uuid = "7f7a1694-90dd-40f0-9382-eb1efda571ba"
-version = "5.9.2"
+version = "5.9.3"
 
 [deps]
 ADTypes = "47edcb42-4c32-4615-8424-f2b9edc5f35b"
@@ -33,7 +33,7 @@ Boltz = "1"
 ComponentArrays = ">= 0.13.9"
 ConsoleProgressMonitor = "0.1.1"
 DiffEqFlux = "4"
-DocStringExtensions = "0.9.5"
+DocStringExtensions = "0.9.5, 0.10"
 FiniteDiff = "2.31"
 Flux = "0.14, 0.15, 0.16"
 ForwardDiff = "1.4"
