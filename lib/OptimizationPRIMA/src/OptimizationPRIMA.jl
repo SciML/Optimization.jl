@@ -209,12 +209,18 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PRIMASolvers
                 push!(lineqsinds, i)
             elseif iszero(H[i]) && cache.lcons[i] != cache.ucons[i]
                 push!(linineqsinds, i)
-            else
+            elseif isfinite(cache.ucons[i])
                 push!(nonlininds, i)
             end
         end
-        res1 = zeros(length(cache.lcons))
-        nonlincons = (res, θ) -> (cache.f.cons(res1, θ); res .= res1[nonlininds])
+        upper = cache.ucons[nonlininds]
+        values = zeros(length(cache.lcons))
+        nonlincons = function (x)
+            cache.f.cons(values, x)
+            residuals = similar(x, length(nonlininds))
+            @views residuals .= values[nonlininds] .- upper
+            return residuals
+        end
         A₁ = J[lineqsinds, :]
         b₁ = cache.lcons[lineqsinds]
         A₂ = J[linineqsinds, :]
@@ -228,13 +234,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PRIMASolvers
             cache.u0;
             linear_eq = (A₁, b₁),
             linear_ineq = (A₂, b₂),
-            nonlinear_ineq = x -> (
-                res = zeros(eltype(x), length(nonlininds));
-                nonlincons(
-                    res, x
-                );
-                res
-            ),
+            nonlinear_ineq = nonlincons,
             kws...
         )
     else
