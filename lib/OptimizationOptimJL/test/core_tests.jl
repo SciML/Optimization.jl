@@ -30,6 +30,19 @@ function (cb::CallbackTester)(state, loss_val)
     return false
 end
 
+@testset "Out-of-place AutoForwardDiff with LBFGS" begin
+    cost(x, p::NamedTuple) = sum(abs2, x .- p.center) + p.offset
+    p = (; center = [1.0, 2.0], offset = 42.0)
+    for iip in (false, true), bounded in (false, true)
+        f = OptimizationFunction{iip}(cost, OptimizationBase.AutoForwardDiff())
+        bounds = bounded ? (; lb = fill(0.0, 2), ub = fill(4.0, 2)) : (;)
+        prob = OptimizationProblem(f, [3.0, 3.0], p; bounds...)
+        sol = solve(prob, LBFGS())
+        @test isapprox(sol.u, p.center; atol = 1.0e-5)
+        @test sol.objective ≈ p.offset
+    end
+end
+
 @testset "OptimizationOptimJL.jl" begin
     @testset "Issue #976 MaxSense with bounds" begin
         obj(x, p) = x[1] + x[2]
