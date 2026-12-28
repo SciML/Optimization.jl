@@ -26,6 +26,8 @@ mutable struct MOIOptimizationNLPEvaluator{
     MOI.AbstractNLPEvaluator
     const f::F
     const supplied::SuppliedDerivatives
+    const flat_objective::Bool
+    const flat_constraint::Bool
     reinit_cache::RC
     lb::LB
     ub::UB
@@ -234,9 +236,25 @@ function MOIOptimizationNLPCache(
         expr = _cons_expr = nothing
     end
 
+    supplied = SuppliedDerivatives(prob.f)
+    separate_hessians = f.lag_h === nothing
+    generated_lag_h = !separate_hessians && !supplied.lag_h
+    flat_objective = !(
+        generated_lag_h || (f.grad !== nothing && !supplied.grad) ||
+            (separate_hessians && f.hess !== nothing && !supplied.hess)
+    )
+    flat_constraint = !(
+        generated_lag_h || (f.cons_j !== nothing && !supplied.cons_j) ||
+            (f.cons_jvp !== nothing && !supplied.cons_jvp) ||
+            (f.cons_vjp !== nothing && !supplied.cons_vjp) ||
+            (separate_hessians && f.cons_h !== nothing && !supplied.cons_h)
+    )
+
     evaluator = MOIOptimizationNLPEvaluator(
         f,
-        SuppliedDerivatives(prob.f),
+        supplied,
+        flat_objective,
+        flat_constraint,
         reinit_cache,
         prob.lb,
         prob.ub,
@@ -286,26 +304,19 @@ function MOI.initialize(
     return
 end
 
-# MOI passes a flat primal vector. The objective and constraints, and derivatives generated
-# by an AD backend, are prepared on the structure of a non-`Vector` vector `u0` (e.g. a
-# `ComponentVector`), so restore it there. Analytic (`NoAD`) problems, matrix-valued `u0` and
-# user-supplied derivatives keep receiving the flat vector.
-function _moi_primal(evaluator::MOIOptimizationNLPEvaluator, x)
-    evaluator.f.adtype isa SciMLBase.NoAD && return x
+# Restore the prepared primal structure for generated derivatives and the values they use.
+function _moi_primal(evaluator::MOIOptimizationNLPEvaluator, x, flat::Bool)
+    (flat || evaluator.f.adtype isa SciMLBase.NoAD) && return x
     return _restructure_primal(getfield(evaluator, :reinit_cache).u0, x)
 end
-_moi_primal(evaluator::MOIOptimizationNLPEvaluator, x, supplied::Bool) =
-    supplied ? x : _moi_primal(evaluator, x)
 
 _restructure_primal(::Vector, x) = x
 _restructure_primal(u0::AbstractVector, x) = restructure(u0, x)
 _restructure_primal(u0, x) = x
 
 function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
-    if evaluator.callback === nothing
-        return evaluator.f(_moi_primal(evaluator, x), evaluator.p)
-    else
-        l = evaluator.f(_moi_primal(evaluator, x), evaluator.p)
+    l = evaluator.f(_moi_primal(evaluator, x, evaluator.flat_objective), evaluator.p)
+    if evaluator.callback !== nothing
         evaluator.iteration += 1
         state = OptimizationBase.OptimizationState(;
             iter = evaluator.iteration,
@@ -314,12 +325,12 @@ function MOI.eval_objective(evaluator::MOIOptimizationNLPEvaluator, x)
             objective = l[1]
         )
         evaluator.callback(state, l)
-        return l
     end
+    return l
 end
 
 function MOI.eval_constraint(evaluator::MOIOptimizationNLPEvaluator, g, x)
-    evaluator.f.cons(g, _moi_primal(evaluator, x))
+    evaluator.f.cons(g, _moi_primal(evaluator, x, evaluator.flat_constraint))
     return
 end
 

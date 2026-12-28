@@ -23,6 +23,7 @@ using Test
     )
     states = Vector{Float64}[]
     callback = function (state, _)
+        @test state.u isa Vector{Float64}
         push!(states, state.u)
         return false
     end
@@ -32,7 +33,6 @@ using Test
     @test sol.u ≈ p.target
     @test sol.objective < 1.0e-16
     @test !isempty(states)
-    @test all(u -> u isa Vector{Float64}, states)
     @test states[end] ≈ p.target atol = 1.0e-6
 
     evaluator = init(prob, opt).evaluator
@@ -124,6 +124,9 @@ end
 
     @testset "ComponentVector u0 with AD and user-supplied derivatives" begin
         f(x, p) = sum(abs2, x .- p)
+        flat_objective(x::Vector, p) = f(x, p)
+        dispatched_objective(x::Vector, p) = f(x, p)
+        dispatched_objective(x, p) = f(x, p) + 7
         grad!(G::Vector, x::Vector, p) = (G .= 2 .* (x .- p))
         hess!(H, x::Vector, p) = (
             H .= 0; for i in axes(H, 1)
@@ -132,41 +135,64 @@ end
         )
         p = [1.0, 2.0]
         u0 = ComponentArray(a = 0.1, b = 0.2)
+        exact_opt = MathOptInterface.OptimizerWithAttributes(
+            Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10
+        )
+        lag_h!(h, x::Vector, σ, μ, p) = (h .= σ .* [2.0, 0.0, 2.0])
 
-        @testset "AutoForwardDiff with grad and hess" begin
+        @testset "$objective with supplied grad and hess" for (objective, callback) in (
+                (flat_objective, nothing), (dispatched_objective, (_, _) -> false),
+            )
             prob = OptimizationProblem(
-                OptimizationFunction(f, AutoForwardDiff(); grad = grad!, hess = hess!), u0, p
+                OptimizationFunction(objective, AutoForwardDiff(); grad = grad!, hess = hess!),
+                u0, p
             )
-            sol = solve(
-                prob, MathOptInterface.OptimizerWithAttributes(
-                    Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10
-                )
-            )
+            sol = solve(prob, exact_opt; callback)
             @test successful_retcode(sol)
             @test collect(sol.u) ≈ p
-            @test sol.objective < 1.0e-16
+            @test sol.objective ≈ 0.0 atol = 1.0e-16
         end
 
-        @testset "user gradient with generated constraint Jacobian" begin
-            cons!(c, x, p) = (c[1] = x[1] + x[2])
+        flat_cons!(c, x::Vector, p) = (c[1] = x[1] + x[2])
+        named_objective(x, p) = (x.a - p[1])^2 + (x.b - p[2])^2
+        named_cons!(c, x, p) = (c[1] = x.a + x.b)
+        cons_j!(J, x::Vector, p) = (J .= 1)
+        @testset "Constraint values with $hessian_kind Lagrangian Hessian" for (
+                hessian_kind, objective, constraint, lag_h,
+            ) in (
+                ("supplied", f, flat_cons!, lag_h!),
+                ("generated", named_objective, named_cons!, nothing),
+            )
             prob = OptimizationProblem(
-                OptimizationFunction(f, AutoForwardDiff(); grad = grad!, cons = cons!),
+                OptimizationFunction(
+                    objective, AutoForwardDiff(); grad = grad!, hess = hess!,
+                    cons = constraint, cons_j = cons_j!, lag_h
+                ),
                 u0, p; lcons = [3.0], ucons = [3.0]
             )
-            sol = solve(
-                prob, MathOptInterface.OptimizerWithAttributes(
-                    Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10,
-                    "hessian_approximation" => "limited-memory"
-                )
+            sol = solve(prob, exact_opt)
+            @test successful_retcode(sol)
+            @test collect(sol.u) ≈ p
+            @test sol.objective ≈ 0.0 atol = 1.0e-16
+        end
+
+        @testset "Generated constraint Jacobian with $hessian_kind Hessian" for (
+                hessian_kind, objective, hess, lag_h, optimizer,
+            ) in (
+                ("generated", f, nothing, nothing, opt),
+                ("supplied", flat_objective, hess!, lag_h!, exact_opt),
             )
+            prob = OptimizationProblem(
+                OptimizationFunction(
+                    objective, AutoForwardDiff(); grad = grad!, hess, cons = named_cons!, lag_h
+                ),
+                u0, p; lcons = [3.0], ucons = [3.0]
+            )
+            sol = solve(prob, optimizer)
             @test successful_retcode(sol)
             @test collect(sol.u) ≈ p atol = 1.0e-6
 
-            evaluator = init(
-                prob, MathOptInterface.OptimizerWithAttributes(
-                    Ipopt.Optimizer, "print_level" => 0
-                )
-            ).evaluator
+            evaluator = init(prob, exact_opt).evaluator
             x = [0.5, 1.0]
             G = zeros(2)
             MathOptInterface.eval_objective_gradient(evaluator, G, x)
@@ -178,16 +204,11 @@ end
 
         @testset "user Lagrangian Hessian" begin
             cons!(c, x, p) = (c[1] = x[1] + x[2])
-            lag_h!(h, x::Vector, σ, μ, p) = (h .= σ .* [2.0, 0.0, 2.0])
             prob = OptimizationProblem(
                 OptimizationFunction(f, AutoForwardDiff(); cons = cons!, lag_h = lag_h!),
                 u0, p; lcons = [3.0], ucons = [3.0]
             )
-            evaluator = init(
-                prob, MathOptInterface.OptimizerWithAttributes(
-                    Ipopt.Optimizer, "print_level" => 0
-                )
-            ).evaluator
+            evaluator = init(prob, exact_opt).evaluator
             h = zeros(3)
             MathOptInterface.eval_hessian_lagrangian(evaluator, h, [0.5, 1.0], 1.0, [3.0])
             @test h == [2.0, 0.0, 2.0]
