@@ -21,8 +21,9 @@ using Test
     opt = MathOptInterface.OptimizerWithAttributes(
         Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10
     )
+    states = Vector{Float64}[]
     callback = function (state, _)
-        @test state.u isa typeof(x0)
+        push!(states, state.u)
         return false
     end
 
@@ -30,6 +31,9 @@ using Test
     @test successful_retcode(sol)
     @test sol.u ≈ p.target
     @test sol.objective < 1.0e-16
+    @test !isempty(states)
+    @test all(u -> u isa Vector{Float64}, states)
+    @test states[end] ≈ p.target atol = 1.0e-6
 
     evaluator = init(prob, opt).evaluator
     x = collect(x0)
@@ -116,6 +120,78 @@ end
         sol = solve(prob, opt)
         @test successful_retcode(sol)
         @test collect(sol.u) ≈ [1.0, 2.0]
+    end
+
+    @testset "ComponentVector u0 with AD and user-supplied derivatives" begin
+        f(x, p) = sum(abs2, x .- p)
+        grad!(G::Vector, x::Vector, p) = (G .= 2 .* (x .- p))
+        hess!(H, x::Vector, p) = (
+            H .= 0; for i in axes(H, 1)
+                H[i, i] = 2.0
+            end
+        )
+        p = [1.0, 2.0]
+        u0 = ComponentArray(a = 0.1, b = 0.2)
+
+        @testset "AutoForwardDiff with grad and hess" begin
+            prob = OptimizationProblem(
+                OptimizationFunction(f, AutoForwardDiff(); grad = grad!, hess = hess!), u0, p
+            )
+            sol = solve(
+                prob, MathOptInterface.OptimizerWithAttributes(
+                    Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10
+                )
+            )
+            @test successful_retcode(sol)
+            @test collect(sol.u) ≈ p
+            @test sol.objective < 1.0e-16
+        end
+
+        @testset "user gradient with generated constraint Jacobian" begin
+            cons!(c, x, p) = (c[1] = x[1] + x[2])
+            prob = OptimizationProblem(
+                OptimizationFunction(f, AutoForwardDiff(); grad = grad!, cons = cons!),
+                u0, p; lcons = [3.0], ucons = [3.0]
+            )
+            sol = solve(
+                prob, MathOptInterface.OptimizerWithAttributes(
+                    Ipopt.Optimizer, "print_level" => 0, "tol" => 1.0e-10,
+                    "hessian_approximation" => "limited-memory"
+                )
+            )
+            @test successful_retcode(sol)
+            @test collect(sol.u) ≈ p atol = 1.0e-6
+
+            evaluator = init(
+                prob, MathOptInterface.OptimizerWithAttributes(
+                    Ipopt.Optimizer, "print_level" => 0
+                )
+            ).evaluator
+            x = [0.5, 1.0]
+            G = zeros(2)
+            MathOptInterface.eval_objective_gradient(evaluator, G, x)
+            @test G == [-1.0, -2.0]
+            j = zeros(2)
+            MathOptInterface.eval_constraint_jacobian(evaluator, j, x)
+            @test j == [1.0, 1.0]
+        end
+
+        @testset "user Lagrangian Hessian" begin
+            cons!(c, x, p) = (c[1] = x[1] + x[2])
+            lag_h!(h, x::Vector, σ, μ, p) = (h .= σ .* [2.0, 0.0, 2.0])
+            prob = OptimizationProblem(
+                OptimizationFunction(f, AutoForwardDiff(); cons = cons!, lag_h = lag_h!),
+                u0, p; lcons = [3.0], ucons = [3.0]
+            )
+            evaluator = init(
+                prob, MathOptInterface.OptimizerWithAttributes(
+                    Ipopt.Optimizer, "print_level" => 0
+                )
+            ).evaluator
+            h = zeros(3)
+            MathOptInterface.eval_hessian_lagrangian(evaluator, h, [0.5, 1.0], 1.0, [3.0])
+            @test h == [2.0, 0.0, 2.0]
+        end
     end
 
     @testset "structured evaluation leaves inputs intact" begin
