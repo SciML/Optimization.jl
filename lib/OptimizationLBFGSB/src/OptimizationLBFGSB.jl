@@ -129,13 +129,16 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
         θ = cache.u0
         β = max.(cons_tmp[ineq_inds], Ref(0.0))
         prevβ = zero(β)
-        J = if isnothing(cache.f.cons_jac_prototype)
+        J_buffer = if isnothing(cache.f.cons_jac_prototype)
             zeros(eltype(θ), length(cache.lcons), length(θ))
         else
             similar(cache.f.cons_jac_prototype, eltype(θ))
         end
         function aug_grad(G, θ)
             cache.f.grad(G, θ)
+            # `cons_j` may change a sparse buffer's structure, e.g. with `dropzeros!`
+            J = J_buffer isa Array ? J_buffer :
+                similar(cache.f.cons_jac_prototype, eltype(θ))
             fill!(J, zero(eltype(J)))
             cache.f.cons_j(J, θ)
             __tmp = zero(cons_tmp)

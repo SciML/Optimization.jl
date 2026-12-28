@@ -1,7 +1,7 @@
 using OptimizationBase
 using OptimizationBase: ReturnCode
 using SciMLBase: OptimizationFunction, OptimizationProblem, NoAD
-using SparseArrays: sparse
+using SparseArrays: sparse, nnz, nonzeros, dropzeros!
 using ForwardDiff, Zygote
 using OptimizationLBFGSB
 using MLUtils
@@ -118,6 +118,31 @@ import SciMLBase
             sol = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 1000)
             @test sol.u ≈ [1.5, -0.5, 1.0] atol = 1.0e-4
         end
+    end
+
+    @testset "cons_j pruning zeros from a sparse Jacobian" begin
+        objective(x, p) = sum(abs2, x .- [2.0, 0.0, 1.0])
+        grad(G, x, p) = (G .= 2 .* (x .- [2.0, 0.0, 1.0]))
+        cons(c, x, p) = (c[1] = x[1] + x[2]; c[2] = x[3]^2; nothing)
+        incoming_nnz = Int[]
+        function cons_j(J, x, p)
+            push!(incoming_nnz, nnz(J))
+            nonzeros(J) .= (1.0, 1.0, 2x[3])
+            dropzeros!(J)
+            return nothing
+        end
+        proto = sparse([1, 1, 2], [1, 2, 3], ones(3), 2, 3)
+        original = copy(proto)
+        optf = OptimizationFunction(
+            objective, NoAD(); grad, cons, cons_j, cons_jac_prototype = proto
+        )
+        prob = OptimizationProblem(optf, zeros(3); lcons = [1.0, -Inf], ucons = [1.0, 4.0])
+        sol = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 1000)
+        @test sol.u ≈ [1.5, -0.5, 1.0] atol = 1.0e-4
+        @test length(incoming_nnz) > 1
+        @test all(==(3), incoming_nnz)
+        @test proto == original
+        @test nnz(proto) == 3
     end
 
     # Regression: unconstrained LBFGSB path must not box `x` / dual-branch
