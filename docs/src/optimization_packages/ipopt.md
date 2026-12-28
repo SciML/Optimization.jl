@@ -345,4 +345,4 @@ println("Portfolio variance: ", sol.objective)
 For more detailed information about Ipopt's algorithms and options, consult:
 - [Ipopt Documentation](https://coin-or.github.io/Ipopt/)
 - [Ipopt Options Reference](https://coin-or.github.io/Ipopt/OPTIONS.html)
-- [Ipopt Implementation Paper](https://link.springer.com/article/10.1007/s10107-004-0559-y)
+- [Ipopt Implementation Paper](https://doi.org/10.1007/s10107-004-0559-y)

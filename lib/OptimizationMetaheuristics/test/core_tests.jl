@@ -144,7 +144,7 @@ Random.seed!(42)
                             x, p,
                         ) -> prob_func(x)
                     )
-                    prob = OptimizationProblem(multi_obj_fun, lb; lb = lb, ub = ub)
+                    prob = OptimizationProblem(multi_obj_fun, lb; lb, ub)
                     # CCMO wraps a base algorithm and has no `N` on its own
                     # parameters, so the `use_initial` seeding path does not apply.
                     # Detect it by type rather than a stringified type name, which
@@ -268,5 +268,24 @@ Random.seed!(42)
         )
         @test typeof(OptimizationBase.init(prob, Metaheuristics.ECA())) ==
             typeof(OptimizationBase.init(prob, Metaheuristics.ECA(); maxiters = 100))
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        specs = OptimizationBase.SciMLBase.alg_spec(Metaheuristics.Algorithm)
+        @test specs isa Tuple && length(specs) == 2
+        eca = Metaheuristics.ECA()
+        de = Metaheuristics.DE()
+        pso = Metaheuristics.PSO()
+        @test OptimizationBase.SciMLBase.alg_spec(eca).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(eca)).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(de).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(de)).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(pso) === nothing
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(pso)) === nothing
+        for s in specs
+            @test s.constructor() isa Metaheuristics.Algorithm
+        end
     end
 end
