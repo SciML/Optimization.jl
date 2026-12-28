@@ -2,6 +2,7 @@ module OptimizationPRIMA
 
 using OptimizationBase, SciMLBase, Reexport
 @reexport using PRIMA
+import PRIMA_jll
 
 abstract type PRIMASolvers end
 
@@ -64,6 +65,7 @@ function OptimizationBase.OptimizationCache(
         reltol::Union{Number, Nothing} = nothing,
         progress = false,
         verbose = OptimizationBase.OptimizationVerbosity(),
+        cache_store_prob::Union{Val{true}, Val{false}} = Val(false),
         kwargs...
     )
     reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob.p)
@@ -98,7 +100,7 @@ function OptimizationBase.OptimizationCache(
         progress, callback, nothing,
         OptimizationBase.OptimizationBase.AnalysisResults(nothing, nothing),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose
+        processed_verbose, cache_store_prob isa Val{true} ? prob : nothing
     )
 end
 
@@ -247,6 +249,10 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: PRIMASolvers
         inf.fx; retcode,
         stats, original = inf
     )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
 end
 
 end

@@ -201,4 +201,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     )
 end
 
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :OptimizationAlgSpec)
+    include("alg_specs.jl")
+end
+
 end

@@ -1,6 +1,6 @@
 name = "OptimizationNLPModels"
 uuid = "064b21be-54cf-11ef-1646-cdfee32b588f"
-version = "1.6.1"
+version = "1.6.2"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
 
 [deps]
@@ -18,23 +18,23 @@ OptimizationOptimJL = {path = "../OptimizationOptimJL"}
 
 [compat]
 SciMLTesting = "2.8"
-ADTypes = "1.18"
+ADTypes = "1.22"
 DifferentiationInterface = "0.7"
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 Ipopt = "1"
-NLPModels = "0.21"
+NLPModels = "0.21.12"
 NLPModelsTest = "0.10"
 OptimizationBase = "5.5.0"
 OptimizationLBFGSB = "1.5.1"
 OptimizationMOI = "1.4.1"
 OptimizationOptimJL = "0.4.20"
 Pkg = "1"
-ReverseDiff = "1"
+ReverseDiff = "1.17"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SparseArrays = "1.10.0"
 Test = "1.10"
-Zygote = "0.6, 0.7"
+Zygote = "0.6.77, 0.7"
 julia = "1.10"
 
 [extras]

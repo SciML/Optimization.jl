@@ -1,7 +1,7 @@
 name = "OptimizationNLopt"
 uuid = "4e6fcdb7-1186-4e1f-a706-475e75c168bb"
 authors = ["Vaibhav Dixit <vaibhavyashdixit@gmail.com> and contributors"]
-version = "0.3.21"
+version = "0.3.23"
 
 [deps]
 NLopt = "76087f3c-5699-56af-9a33-bf431cd00edd"
@@ -24,14 +24,14 @@ OptimizationBase = {path = "../OptimizationBase"}
 
 [compat]
 julia = "1.10"
-NLopt = "1.1"
+NLopt = "1.2"
 OptimizationBase = "5.5.0"
 Pkg = "1"
 Random = "1.10"
-ForwardDiff = "1"
-ReverseDiff = "1"
+ForwardDiff = "1.4"
+ReverseDiff = "1.17"
 SafeTestsets = "0.1"
-SciMLBase = "3"
+SciMLBase = "3.21"
 SciMLLogging = "2.1"
 SciMLTesting = "2.8"
 Test = "1.10"
