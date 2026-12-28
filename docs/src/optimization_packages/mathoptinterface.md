@@ -74,6 +74,11 @@ sol = solve(prob, opt)
 sol = solve(prob, Ipopt.Optimizer(); option_name = option_value, ...)
 ```
 
+MathOptInterface evaluates the problem on flat vectors. When the derivatives come from an
+AD backend and `u0` is a non-`Vector` vector such as a `ComponentVector`, the objective,
+constraints, derivatives and callback state receive the input restored to the structure of
+`u0`. With `NoAD` (analytic callbacks) or a matrix-valued `u0`, they receive the flat vector.
+
 ## Optimizers
 
 #### Ipopt.jl (MathOptInterface)
