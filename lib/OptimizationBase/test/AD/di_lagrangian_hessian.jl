@@ -305,11 +305,33 @@ end
                 @test all(isnan, nonzeros(H)) && all(isnan, h)
                 fi.lag_h(H, x, 1.0, [0.0], true)
                 @test H ≈ [2 0; 0 4]
+                fresh = OptimizationBase.instantiate_function(of, x, ad, false, 1; lag_h = true)
+                @test_throws ArgumentError fresh.lag_h(H, x, 1.0, [3.0], true)
+                fresh.lag_h(H, x, 1.0, [0.0], true)
+                @test H ≈ [2 0; 0 4]
             else
                 @test Matrix(fi.lag_h(x, 1.0, [0.0], true)) ≈ [2 0; 0 4]
                 @test_throws ArgumentError fi.lag_h(x, 1.0, [3.0], true)
             end
         end
+        function two_cons!(c, x, p)
+            c[1] = x[2]^2
+            c[2] = p ? x[1] * x[2] : x[1]^2
+            return nothing
+        end
+        of = OptimizationFunction{true}(obj, ad; cons = two_cons!)
+        fi = OptimizationBase.instantiate_function(of, x, ad, false, 2; lag_h = true)
+        H = similar(fi.lag_hess_prototype, Float64)
+        h = zeros(length(first(OptimizationBase.lag_hess_structure(fi.lag_hess_prototype))))
+        fi.lag_h(H, x, 1.0, [3.0, 0.0], true)
+        fi.lag_h(h, x, 1.0, [3.0, 0.0], true)
+        @test H ≈ [2 0; 0 10]
+        @test h ≈ [2, 10]
+        fill!(nonzeros(H), NaN)
+        fill!(h, NaN)
+        @test_throws ArgumentError fi.lag_h(H, x, 1.0, [3.0, 2.0], true)
+        @test_throws ArgumentError fi.lag_h(h, x, 1.0, [3.0, 2.0], true)
+        @test all(isnan, nonzeros(H)) && all(isnan, h)
     end
     @testset "local detector" begin
         local_ad = AutoSparse(AutoForwardDiff(); sparsity_detector = TracerLocalSparsityDetector())
