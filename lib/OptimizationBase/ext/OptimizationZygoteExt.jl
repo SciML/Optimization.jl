@@ -299,7 +299,7 @@ function _instantiate_function(
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
-                all_weights_zero(σ, λ) && (zero_hessian!(h); return nothing)
+                all_weights_zero(σ, λ) && (fill!(h, zero(eltype(θ))); return nothing)
                 H = hessian(
                     lagrangian, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
@@ -623,7 +623,7 @@ function _instantiate_function(
         lag_rows, lag_cols = lag_hess_coordinates(lag_hess_prototype)
 
         lag_h! = let lagrangian = lagrangian, lag_extras = lag_extras,
-                soadtype = soadtype, p = p, prototype = lag_hess_prototype,
+                soadtype = soadtype, p = p,
                 lag_rows = lag_rows, lag_cols = lag_cols
             function _lag_h!(H::AbstractMatrix, θ, σ, λ, p = p)
                 all_weights_zero(σ, λ) && return zero_hessian!(H)
@@ -633,10 +633,9 @@ function _instantiate_function(
                 )
             end
             function _lag_h!(h::AbstractVector, θ, σ, λ, p = p)
-                all_weights_zero(σ, λ) && (zero_hessian!(h); return nothing)
-                H = similar(prototype, promote_type(eltype(θ), eltype(h)))
-                hessian!(
-                    lagrangian, H, lag_extras, soadtype, θ,
+                all_weights_zero(σ, λ) && (fill!(h, zero(eltype(θ))); return nothing)
+                H = hessian(
+                    lagrangian, lag_extras, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
                 )
                 for k in eachindex(lag_rows, lag_cols)
