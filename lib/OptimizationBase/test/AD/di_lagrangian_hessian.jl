@@ -323,6 +323,18 @@ end
         fi.lag_h(h, [3.0, 0.7], 1.0, [3.0], 2.0)
         @test H ≈ [-1 0; 0 8]
         @test h ≈ [-1, 8]
+
+        branch_obj(x, p) = (x[1] > 2 ? x[1] * x[2] : x[1]^2) + x[2]^2
+        branch_of = OptimizationFunction{true}(branch_obj, local_ad; cons = constraint!)
+        branch = OptimizationBase.instantiate_function(branch_of, [1.0, 0.7], local_ad, 0.0, 1; lag_h = true)
+        B = similar(branch.lag_hess_prototype, Float64)
+        b = zeros(length(first(OptimizationBase.lag_hess_structure(branch.lag_hess_prototype))))
+        branch.lag_h(B, [1.0, 0.7], 1.0, [3.0], 1.0)
+        fill!(nonzeros(B), NaN)
+        fill!(b, NaN)
+        @test_throws ArgumentError branch.lag_h(B, [3.0, 0.7], 1.0, [3.0], 1.0)
+        @test_throws ArgumentError branch.lag_h(b, [3.0, 0.7], 1.0, [3.0], 1.0)
+        @test all(isnan, nonzeros(B)) && all(isnan, b)
     end
     @testset "offset constraints" begin
         constraints(x, p) = OffsetArray([x[1]^2, x[2]^2], 0:1)
@@ -332,5 +344,6 @@ end
             @test Matrix(fi.lag_h(x, 1.0, [3.0, 2.0])) ≈ [8 0; 0 8]
             @test Matrix(fi.lag_h(x, 1.0, [3.0, 0.0])) ≈ [8 0; 0 4]
         end
+        @test_throws DimensionMismatch OptimizationBase._weighted_constraints([0.0], OffsetArray([1.0, 2.0], 0:1))
     end
 end

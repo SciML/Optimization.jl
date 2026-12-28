@@ -19,10 +19,9 @@ using SparseMatrixColorings: SparseMatrixColorings, GreedyColoringAlgorithm,
 # (`lag_hess_structure`) are fixed by the Hessian pattern detected at the construction `p`.
 # The decompression would alias an entry outside that pattern into other entries, so the
 # methods that take a call-time `p` check the pattern at that `p` first.
-mutable struct LagHessPatternGuard{F, X, L, D}
+mutable struct LagHessPatternGuard{F, X, D}
     const lagrangian::F
     const x::X # the point the pattern was detected at
-    const λ::L # the weights it was detected with, `ones(num_cons)`
     const detector::D
     const pattern::SparseMatrixCSC{Bool, Int} # the entries the coloring can represent
     const initial_p::Any
@@ -58,7 +57,7 @@ _pack_lag_hess!(h, H::AbstractMatrix) = _pack_lower_triangle!(h, H)
 
 function lag_hess_pattern_guard(lagrangian, x, num_cons, soadtype, lag_prep, p)
     return LagHessPatternGuard(
-        lagrangian, copy(x), ones(eltype(x), num_cons), ADTypes.sparsity_detector(soadtype),
+        lagrangian, copy(x), ADTypes.sparsity_detector(soadtype),
         structural_pattern(lag_prep.coloring_result.A), p, p, true, trues(num_cons)
     )
 end
