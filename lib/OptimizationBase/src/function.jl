@@ -337,7 +337,8 @@ instantiate the function again at that `p`, or give the `AutoSparse` backend a s
 detector whose pattern holds for every `p` (e.g. `ADTypes.KnownHessianSparsityDetector`).
 The check accounts for the objective and constraints with nonzero weights. A successful
 check can be reused while `p` is the same object and no previously unchecked terms become
-active, so a change to `p` in place that adds an entry is not caught. With a local sparsity detector, checks for a different `p` use the current point.
+active, so a change to `p` in place that adds an entry is not caught. With a local
+sparsity detector, checks for a different `p` use the current point.
 The original coloring is local to the instantiation point, so an entry that appears only
 at another point may still be missed when using the original `p`.
 """
