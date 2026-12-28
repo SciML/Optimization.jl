@@ -6,6 +6,8 @@ using Enzyme
 using ADTypes: ADTypes, AutoSparse
 using DifferentiationInterface: SecondOrder
 using SparseArrays: SparseMatrixCSC, nonzeros, sparse
+using OffsetArrays: OffsetArray
+using SparseConnectivityTracer: TracerLocalSparsityDetector
 
 const ENZYME_REVERSE = AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Reverse))
 
@@ -276,4 +278,59 @@ end
             )
         )
     )
+end
+
+@testset "live parameter pattern and constraint axes" begin
+    obj(x, p) = x[1]^2 + 2x[2]^2
+    cons!(c, x, p) = (c[1] = p ? x[1] * x[2] : x[1]^2; nothing)
+    cons(x, p) = [p ? x[1] * x[2] : x[1]^2]
+    x = [0.3, 0.7]
+    ad = AutoSparse(AutoForwardDiff())
+    @testset "weights" begin
+        for inplace in (true, false)
+            of = inplace ? OptimizationFunction{true}(obj, ad; cons = cons!) :
+                OptimizationFunction{false}(obj, ad; cons = cons)
+            fi = OptimizationBase.instantiate_function(of, x, ad, false, 1; lag_h = true)
+            if inplace
+                H = similar(fi.lag_hess_prototype, Float64)
+                h = zeros(length(first(OptimizationBase.lag_hess_structure(fi.lag_hess_prototype))))
+                fi.lag_h(H, x, 1.0, [0.0], true)
+                fi.lag_h(h, x, 1.0, [0.0], true)
+                @test H ≈ [2 0; 0 4]
+                @test h ≈ [2, 4]
+                fill!(nonzeros(H), NaN)
+                fill!(h, NaN)
+                @test_throws ArgumentError fi.lag_h(H, x, 1.0, [3.0], true)
+                @test_throws ArgumentError fi.lag_h(h, x, 1.0, [3.0], true)
+                @test all(isnan, nonzeros(H)) && all(isnan, h)
+                fi.lag_h(H, x, 1.0, [0.0], true)
+                @test H ≈ [2 0; 0 4]
+            else
+                @test Matrix(fi.lag_h(x, 1.0, [0.0], true)) ≈ [2 0; 0 4]
+                @test_throws ArgumentError fi.lag_h(x, 1.0, [3.0], true)
+            end
+        end
+    end
+    @testset "local detector" begin
+        local_ad = AutoSparse(AutoForwardDiff(); sparsity_detector = TracerLocalSparsityDetector())
+        objective(x, p) = log(x[1] - p) + x[2]^2
+        constraint!(c, x, p) = (c[1] = x[2]^2; nothing)
+        of = OptimizationFunction{true}(objective, local_ad; cons = constraint!)
+        fi = OptimizationBase.instantiate_function(of, [1.0, 0.7], local_ad, 0.0, 1; lag_h = true)
+        H = similar(fi.lag_hess_prototype, Float64)
+        h = zeros(length(first(OptimizationBase.lag_hess_structure(fi.lag_hess_prototype))))
+        fi.lag_h(H, [3.0, 0.7], 1.0, [3.0], 2.0)
+        fi.lag_h(h, [3.0, 0.7], 1.0, [3.0], 2.0)
+        @test H ≈ [-1 0; 0 8]
+        @test h ≈ [-1, 8]
+    end
+    @testset "offset constraints" begin
+        constraints(x, p) = OffsetArray([x[1]^2, x[2]^2], 0:1)
+        for backend in (AutoForwardDiff(), AutoSparse(AutoForwardDiff()))
+            of = OptimizationFunction{false}(obj, backend; cons = constraints)
+            fi = OptimizationBase.instantiate_function(of, x, backend, false, 2; lag_h = true)
+            @test Matrix(fi.lag_h(x, 1.0, [3.0, 2.0])) ≈ [8 0; 0 8]
+            @test Matrix(fi.lag_h(x, 1.0, [3.0, 0.0])) ≈ [8 0; 0 4]
+        end
+    end
 end
