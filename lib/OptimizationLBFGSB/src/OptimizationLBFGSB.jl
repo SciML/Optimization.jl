@@ -7,7 +7,7 @@ using SciMLLogging: @SciMLMessage
 using DocStringExtensions: TYPEDEF
 import LBFGSB as LBFGSBJL
 using SciMLBase: SciMLBase, OptimizationStats, ReturnCode
-using OptimizationBase.LinearAlgebra: norm
+using OptimizationBase.LinearAlgebra: norm, mul!
 
 """
 $(TYPEDEF)
@@ -129,32 +129,21 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
         θ = cache.u0
         β = max.(cons_tmp[ineq_inds], Ref(0.0))
         prevβ = zero(β)
-        eqidxs = [eq_inds[i] > 0 ? i : nothing for i in eachindex(ineq_inds)]
-        ineqidxs = [ineq_inds[i] > 0 ? i : nothing for i in eachindex(ineq_inds)]
-        eqidxs = eqidxs[eqidxs .!= nothing]
-        ineqidxs = ineqidxs[ineqidxs .!= nothing]
+        J = if isnothing(cache.f.cons_jac_prototype)
+            zeros(eltype(θ), length(cache.lcons), length(θ))
+        else
+            similar(cache.f.cons_jac_prototype, eltype(θ))
+        end
         function aug_grad(G, θ)
             cache.f.grad(G, θ)
-            if !isnothing(cache.f.cons_jac_prototype)
-                J = similar(cache.f.cons_jac_prototype, eltype(θ))
-            else
-                J = zeros(eltype(θ), length(cache.lcons), length(θ))
-            end
+            fill!(J, zero(eltype(J)))
             cache.f.cons_j(J, θ)
             __tmp = zero(cons_tmp)
             cache.f.cons(__tmp, θ)
-            __tmp[eq_inds] .= __tmp[eq_inds] .- cache.lcons[eq_inds]
-            __tmp[ineq_inds] .= __tmp[ineq_inds] .- cache.ucons[ineq_inds]
-            G .+= sum(
-                λ[i] .* J[idx, :] + ρ * (__tmp[idx] .* J[idx, :])
-                    for (i, idx) in enumerate(eqidxs);
-                init = zero(G)
-            ) #should be jvp
-            return G .+= sum(
-                1 / ρ * (max.(Ref(0.0), μ[i] .+ (ρ .* __tmp[idx])) .* J[idx, :])
-                    for (i, idx) in enumerate(ineqidxs);
-                init = zero(G)
-            ) #should be jvp
+            __tmp[eq_inds] .= λ .+ ρ .* (__tmp[eq_inds] .- cache.lcons[eq_inds])
+            __tmp[ineq_inds] .= 1 / ρ .*
+                max.(Ref(0.0), μ .+ ρ .* (__tmp[ineq_inds] .- cache.ucons[ineq_inds]))
+            return mul!(G, J', __tmp, true, true)
         end
 
         opt_ret = ReturnCode.MaxIters

@@ -1,6 +1,7 @@
 using OptimizationBase
 using OptimizationBase: ReturnCode
-using SciMLBase: OptimizationFunction, OptimizationProblem
+using SciMLBase: OptimizationFunction, OptimizationProblem, NoAD
+using SparseArrays: sparse
 using ForwardDiff, Zygote
 using OptimizationLBFGSB
 using MLUtils
@@ -94,6 +95,29 @@ import SciMLBase
         # The minimum should be negative (somewhere between -0.1 and 0)
         @test res_safe.u[1] < 0.0
         @test res_safe.u[1] > -0.5
+    end
+
+    @testset "augmented Lagrangian gradient with accumulating cons_j" begin
+        objective(x, p) = sum(abs2, x .- [2.0, 0.0, 1.0])
+        grad(G, x, p) = (G .= 2 .* (x .- [2.0, 0.0, 1.0]))
+        cons(c, x, p) = (c[1] = x[1] + x[2]; c[2] = x[3]; nothing)
+        # `+=` is only correct if the Jacobian buffer is zeroed before each call
+        function cons_j(J, x, p)
+            J[1, 1] += 1.0
+            J[1, 2] += 1.0
+            J[2, 3] += 1.0
+            return nothing
+        end
+        for proto in (nothing, sparse([1, 1, 2], [1, 2, 3], ones(3), 2, 3))
+            optf = OptimizationFunction(
+                objective, NoAD(); grad, cons, cons_j, cons_jac_prototype = proto
+            )
+            prob = OptimizationProblem(
+                optf, zeros(3); lcons = [1.0, -Inf], ucons = [1.0, 2.0]
+            )
+            sol = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 1000)
+            @test sol.u ≈ [1.5, -0.5, 1.0] atol = 1.0e-4
+        end
     end
 
     # Regression: unconstrained LBFGSB path must not box `x` / dual-branch
