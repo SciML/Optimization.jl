@@ -66,6 +66,48 @@ end
         @test isapprox(sol_max.objective, 20.0; atol = 1.0e-2)
     end
 
+    @testset "Callback state uses the objective's sign under MaxSense (#858)" begin
+        g(x, p) = (1.0 - x[1])^2 + 100.0 * (x[2] - x[1]^2)^2
+        negg(x, p) = -g(x, p)
+        ∇negg(x) = -ForwardDiff.gradient(x -> g(x, nothing), x)
+        optf = OptimizationFunction(negg, OptimizationBase.AutoForwardDiff())
+
+        # Unconstrained: the state matches the objective and gradient as written.
+        prob = OptimizationProblem(optf, [-0.1, 0.1]; sense = OptimizationBase.MaxSense)
+        objs, explicit_objs, losses = Float64[], Float64[], Float64[]
+        grads, explicit_grads = Vector{Float64}[], Vector{Float64}[]
+        callback = function (state, loss)
+            push!(objs, state.objective)
+            push!(losses, loss)
+            push!(explicit_objs, negg(state.u, nothing))
+            push!(grads, copy(state.grad))
+            push!(explicit_grads, ∇negg(state.u))
+            return false
+        end
+        solve(prob, Optim.LBFGS(); maxiters = 20, callback)
+        @test !isempty(objs)
+        @test objs ≈ explicit_objs
+        @test losses == objs
+        @test grads ≈ explicit_grads
+
+        # Bounded and constrained paths. `negg` is negative away from [1, 1], so a
+        # positive objective in the state would be the negated value Optim minimizes.
+        for alg in (Optim.Fminbox(Optim.LBFGS()), Optim.IPNewton())
+            prob = OptimizationProblem(
+                optf, [-0.1, 0.1]; sense = OptimizationBase.MaxSense,
+                lb = [-2.0, -2.0], ub = [2.0, 2.0]
+            )
+            objs = Float64[]
+            callback = function (state, loss)
+                push!(objs, state.objective)
+                return false
+            end
+            solve(prob, alg; maxiters = 5, callback)
+            @test !isempty(objs)
+            @test objs[1] < 0
+        end
+    end
+
     @testset "MaxSense with user-provided fg" begin
         # Regression test: when the user supplies an `fg` callback and
         # sense = MaxSense, the OptimJL backend must negate both the value and
