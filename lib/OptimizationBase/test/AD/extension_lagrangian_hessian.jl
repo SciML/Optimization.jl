@@ -209,6 +209,23 @@ end
         detector = ADTypes.KnownHessianSparsityDetector(PATTERN)
         check_sparse(AutoSparse(AutoZygote(); sparsity_detector = detector); dense_prototype = true)
     end
+    @testset "packed numeric union destination" begin
+        obj(x, p) = x[1]^2 + 3x[2]^2
+        cons!(r, x, p) = (r[1] = x[1]^2 + p * x[2]^2; nothing)
+        x, p = [1.0, 2.0], 2.0
+        detector = ADTypes.KnownHessianSparsityDetector(trues(2, 2))
+        for ad in (AutoZygote(), AutoSparse(AutoZygote(); sparsity_detector = detector))
+            f = OptimizationFunction(obj, ad; cons = cons!)
+            fi = OptimizationBase.instantiate_function(f, x, ad, p, 1; lag_h = true)
+            for T in (Float64, Union{Float32, Float64})
+                h = Vector{T}(undef, 3)
+                fi.lag_h(h, x, 1.0, [1.0], p)
+                @test h == [4.0, 0.0, 10.0]
+                fi.lag_h(h, x, 0.0, [0.0], p)
+                @test h == [0.0, 0.0, 0.0]
+            end
+        end
+    end
     @testset "constant constraints, $(nameof(typeof(ad)))" for ad in (
             AutoZygote(), AutoSparse(AutoZygote()), AutoEnzyme(),
         )
