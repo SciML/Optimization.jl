@@ -144,7 +144,7 @@ Random.seed!(42)
                             x, p,
                         ) -> prob_func(x)
                     )
-                    prob = OptimizationProblem(multi_obj_fun, lb; lb = lb, ub = ub)
+                    prob = OptimizationProblem(multi_obj_fun, lb; lb, ub)
                     # CCMO wraps a base algorithm and has no `N` on its own
                     # parameters, so the `use_initial` seeding path does not apply.
                     # Detect it by type rather than a stringified type name, which
@@ -160,6 +160,31 @@ Random.seed!(42)
                 end
             end
         end
+    end
+
+    @testset "reused optimizer starts inside the new bounds" begin
+        biobj(x, p) = ([sum(abs2, x), sum(abs2, x .- 1)], [0.0], [0.0])
+        mof = MultiObjectiveOptimizationFunction(biobj)
+        prob_a = OptimizationProblem(mof, fill(0.5, 3); lb = zeros(3), ub = ones(3))
+        prob_b = OptimizationProblem(
+            mof, fill(2.5, 3); lb = fill(2.0, 3), ub = fill(3.0, 3)
+        )
+        Random.seed!(1)
+        alg = NSGA2()
+        sol = solve(prob_a, alg; maxiters = 5, use_initial = true)
+        @test !isempty(sol.u)
+        sol = solve(prob_b, alg; maxiters = 5, use_initial = true)
+        @test all(2.0 .<= sol.u .<= 3.0)
+
+        alg = NSGA2()
+        solve(prob_a, alg; maxiters = 5)
+        sol = solve(prob_b, alg; maxiters = 5)
+        @test all(2.0 .<= sol.u .<= 3.0)
+
+        alg = CCMO(NSGA2(N = 20, p_m = 0.001))
+        solve(prob_a, alg; maxiters = 5)
+        sol = solve(prob_b, alg; maxiters = 5)
+        @test all(2.0 .<= sol.u .<= 3.0)
     end
 
     @testset "Nonlinear constraints" begin
@@ -243,5 +268,24 @@ Random.seed!(42)
         )
         @test typeof(OptimizationBase.init(prob, Metaheuristics.ECA())) ==
             typeof(OptimizationBase.init(prob, Metaheuristics.ECA(); maxiters = 100))
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        specs = OptimizationBase.SciMLBase.alg_spec(Metaheuristics.Algorithm)
+        @test specs isa Tuple && length(specs) == 2
+        eca = Metaheuristics.ECA()
+        de = Metaheuristics.DE()
+        pso = Metaheuristics.PSO()
+        @test OptimizationBase.SciMLBase.alg_spec(eca).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(eca)).id === :metaheuristics_eca
+        @test OptimizationBase.SciMLBase.alg_spec(de).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(de)).id === :metaheuristics_de
+        @test OptimizationBase.SciMLBase.alg_spec(pso) === nothing
+        @test OptimizationBase.SciMLBase.alg_spec(typeof(pso)) === nothing
+        for s in specs
+            @test s.constructor() isa Metaheuristics.Algorithm
+        end
     end
 end

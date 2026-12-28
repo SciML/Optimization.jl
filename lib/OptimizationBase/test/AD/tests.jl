@@ -6,6 +6,7 @@ using SafeTestsets, Test
     @safetestset "Lagrangian Hessian through DI" include("di_lagrangian_hessian.jl")
     @safetestset "despecialize: Enzyme" include("despecialize_enzyme.jl")
     @safetestset "despecialize: fallbacks" include("despecialize_fallbacks.jl")
+    @safetestset "unused preparations" include("unused_preparations.jl")
     include("adtests.jl")
     include("dual_tolerant_tests.jl")
     include("cvxtest.jl")

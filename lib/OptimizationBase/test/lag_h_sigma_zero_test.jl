@@ -1,5 +1,7 @@
 using OptimizationBase, Test, DifferentiationInterface
 using ADTypes, ForwardDiff, ReverseDiff, Zygote
+using SparseConnectivityTracer: TracerSparsityDetector
+using SparseMatrixColorings: GreedyColoringAlgorithm
 
 @testset "Lagrangian Hessian with σ = 0" begin
     # Test that lag_h works correctly when σ = 0
@@ -230,5 +232,27 @@ using ADTypes, ForwardDiff, ReverseDiff, Zygote
         @test Matrix(optprob.lag_h(x0, 0.0, λ, [2.0])) ≈ expected
         @test Matrix(optprob.lag_h([-0.5, 0.5], 0.0, λ, [2.0])) ≈ expected
         @test Matrix(optprob.lag_h(x0, 1.0, λ, [2.0])) ≈ expected + [-4.0 0.0; 0.0 2.0]
+    end
+end
+
+@testset "no constraints: lag_h is nothing for every backend" begin
+    obj(x, p) = sum(abs2, x .- p)
+    x0 = zeros(3)
+    p = [1.0, 2.0, 3.0]
+    @testset "$(nameof(typeof(adtype)))" for adtype in [
+            AutoForwardDiff(),
+            AutoSparse(
+                AutoForwardDiff();
+                sparsity_detector = TracerSparsityDetector(),
+                coloring_algorithm = GreedyColoringAlgorithm()
+            ),
+        ]
+        for iip in (true, false)
+            optf = OptimizationFunction{iip}(obj, adtype)
+            optprob = OptimizationBase.instantiate_function(
+                optf, x0, adtype, p, 0; g = true, h = true, lag_h = true
+            )
+            @test optprob.lag_h === nothing
+        end
     end
 end
