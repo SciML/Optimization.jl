@@ -335,10 +335,11 @@ The structure is detected at the `p` the function was instantiated with. Calling
 with a `p` whose Lagrangian Hessian has an entry outside it throws an `ArgumentError`;
 instantiate the function again at that `p`, or give the `AutoSparse` backend a sparsity
 detector whose pattern holds for every `p` (e.g. `ADTypes.KnownHessianSparsityDetector`).
-The check runs when `lag_h` gets a `p` object other than the one it last checked, so a
-change to `p` in place that adds an entry is not caught. The check detects the pattern at
-the point the function was instantiated at, so with a local sparsity detector, an entry that
-appears only at another θ is not caught either, as for the coloring itself.
+The check accounts for the objective and constraints with nonzero weights. It runs when
+`p` or the active weights change, so a change to `p` in place that adds an entry is not
+caught. With a local sparsity detector, checks for a different `p` use the current point.
+The original coloring is local to the instantiation point, so an entry that appears only
+at another point may still be missed when using the original `p`.
 """
 function lag_hess_structure(prototype::SparseMatrixCSC)
     rows, cols, _ = findnz(prototype)

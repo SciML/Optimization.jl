@@ -69,9 +69,10 @@ end
 # Hessian here. The sum starts from a term, so `c` may have an abstract element type.
 function _weighted_constraints(λ, c)
     all(!iszero, λ) && return dot(λ, c)
+    length(λ) == length(c) || throw(DimensionMismatch("constraint and multiplier lengths differ"))
     s = zero(conj(first(λ)) * first(c))
-    for i in eachindex(λ, c)
-        iszero(λ[i]) || (s += conj(λ[i]) * c[i])
+    for (i, j) in zip(eachindex(λ), eachindex(c))
+        iszero(λ[i]) || (s += conj(λ[i]) * c[j])
     end
     return s
 end
