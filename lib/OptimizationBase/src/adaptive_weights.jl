@@ -152,7 +152,9 @@ never advance `state.iter` (it stays at the default `0`) therefore update once
 at the first callback and then skip later calls as same-iteration repeats. Prefer
 optimizers that set a strictly increasing `state.iter` each callback — for
 example `OptimizationOptimisers` algorithms. Separately, some solver callback
-states leave `p` as `nothing`; the rules then evaluate `objectives(u, nothing)`.
+states leave `p` as `nothing` (for example `OptimizationLBFGSB`); the rules then
+evaluate the objectives with the problem's `p`, captured when the rule is
+constructed.
 
 Prefer `save_best = false` with `OptimizationOptimisers` algorithms: the default
 `save_best = true` stores the iterate with the lowest *weighted* objective, but
@@ -192,6 +194,7 @@ function _adaptive_context(prob)
     return (
         objectives = obj.mof.f, jac = obj.mof.jac,
         iip_jac = SciMLBase.isinplace(obj.mof), adtype = of.adtype, weights = obj.weights,
+        p = prob.p,
     )
 end
 
@@ -211,6 +214,10 @@ function _due(rule, state)
     rule.last_updated = iter
     return true
 end
+
+# The parameters to evaluate the objectives with. Several solvers build their callback
+# state without `p`, so fall back to the problem's `p` captured at construction.
+_rule_params(rule, state) = state.p === nothing ? rule.p : state.p
 
 function _softmax_weights(scores)
     shifted = scores .- maximum(scores)
@@ -265,12 +272,13 @@ Per-objective gradients require either a `jac` in the
 `MultiObjectiveOptimizationFunction` or a non-`NoAD` `adtype`.
 Prefer `save_best = false` when solving (see [`AbstractAdaptiveWeightRule`](@ref)).
 """
-mutable struct GradientScale{F, J, A, W, T} <: AbstractAdaptiveWeightRule
+mutable struct GradientScale{F, J, A, W, P, T} <: AbstractAdaptiveWeightRule
     objectives::F
     jac::J
     iip_jac::Bool
     adtype::A
     weights::W
+    p::P
     every::Int
     inertia::T
     epsilon::T
@@ -298,7 +306,7 @@ function GradientScale(
     )
     inertia, epsilon = promote(inertia, epsilon)
     return GradientScale(
-        ctx.objectives, ctx.jac, ctx.iip_jac, ctx.adtype, ctx.weights,
+        ctx.objectives, ctx.jac, ctx.iip_jac, ctx.adtype, ctx.weights, ctx.p,
         _check_update_period(every), inertia, epsilon,
         reference === nothing ? nothing : Int(reference), -1, -1
     )
@@ -309,7 +317,7 @@ function (rule::GradientScale)(state, loss)
     state.u === nothing && return false
     J = _objective_jacobian(
         rule.objectives, rule.jac, rule.iip_jac, rule.adtype,
-        state.u, state.p, length(rule.weights)
+        state.u, _rule_params(rule, state), length(rule.weights)
     )
     r = rule.reference
     scale = r === nothing ? maximum(abs, J) : maximum(abs, view(J, r, :))
@@ -345,9 +353,10 @@ the weights with Adam instead of this plain step. Prefer `save_best = false` whe
 solving (see
 [`AbstractAdaptiveWeightRule`](@ref)).
 """
-mutable struct MiniMax{F, W, T} <: AbstractAdaptiveWeightRule
+mutable struct MiniMax{F, W, P, T} <: AbstractAdaptiveWeightRule
     objectives::F
     weights::W
+    p::P
     every::Int
     η::T
     last_updated::Int
@@ -358,14 +367,14 @@ function MiniMax(prob; every = 1, η = 0.5)
     η > 0 || throw(ArgumentError("`η` must be positive."))
     ctx = _adaptive_context(prob)
     return MiniMax(
-        ctx.objectives, ctx.weights, _check_update_period(every), η, -1, -1
+        ctx.objectives, ctx.weights, ctx.p, _check_update_period(every), η, -1, -1
     )
 end
 
 function (rule::MiniMax)(state, loss)
     _due(rule, state) || return false
     state.u === nothing && return false
-    values = collect(rule.objectives(state.u, state.p))
+    values = collect(rule.objectives(state.u, _rule_params(rule, state)))
     @. rule.weights = rule.weights + rule.η * values
     return false
 end
@@ -391,9 +400,10 @@ summing to `N` so a uniform result matches the default `ones` weights. Prefer
 [`AbstractAdaptiveWeightRule`](@ref)); with SoftAdapt a `save_best` double-fire at
 the final iteration can otherwise reset the stored relative-rate state.
 """
-mutable struct SoftAdapt{F, W, T} <: AbstractAdaptiveWeightRule
+mutable struct SoftAdapt{F, W, P, T} <: AbstractAdaptiveWeightRule
     objectives::F
     weights::W
+    p::P
     every::Int
     α::T
     epsilon::T
@@ -406,7 +416,7 @@ function SoftAdapt(prob; every = 1, α = 0.1, epsilon = 1.0e-8)
     ctx = _adaptive_context(prob)
     α, epsilon = promote(α, epsilon)
     return SoftAdapt(
-        ctx.objectives, ctx.weights, _check_update_period(every), α, epsilon,
+        ctx.objectives, ctx.weights, ctx.p, _check_update_period(every), α, epsilon,
         nothing, -1, -1
     )
 end
@@ -414,7 +424,7 @@ end
 function (rule::SoftAdapt)(state, loss)
     _due(rule, state) || return false
     state.u === nothing && return false
-    values = collect(rule.objectives(state.u, state.p))
+    values = collect(rule.objectives(state.u, _rule_params(rule, state)))
     if rule.previous !== nothing
         scores = rule.α .* (values .- rule.previous) ./ (rule.previous .+ rule.epsilon)
         rule.weights .= _softmax_weights(scores)
@@ -436,9 +446,10 @@ average, `β` is the probability of carrying the previous scalings forward, and
 weights. Prefer `save_best = false` when solving (see
 [`AbstractAdaptiveWeightRule`](@ref)).
 """
-mutable struct ReLoBRaLo{F, W, T, R} <: AbstractAdaptiveWeightRule
+mutable struct ReLoBRaLo{F, W, P, T, R} <: AbstractAdaptiveWeightRule
     objectives::F
     weights::W
+    p::P
     every::Int
     α::T
     β::T
@@ -463,7 +474,7 @@ function ReLoBRaLo(
     ctx = _adaptive_context(prob)
     α, β, temperature, epsilon = promote(α, β, temperature, epsilon)
     return ReLoBRaLo(
-        ctx.objectives, ctx.weights, _check_update_period(every), α, β,
+        ctx.objectives, ctx.weights, ctx.p, _check_update_period(every), α, β,
         temperature, epsilon, rng, nothing, nothing, nothing, -1, -1
     )
 end
@@ -471,7 +482,7 @@ end
 function (rule::ReLoBRaLo)(state, loss)
     _due(rule, state) || return false
     state.u === nothing && return false
-    values = collect(rule.objectives(state.u, state.p))
+    values = collect(rule.objectives(state.u, _rule_params(rule, state)))
     if rule.initial_losses === nothing
         rule.initial_losses = values
         rule.previous_losses = values

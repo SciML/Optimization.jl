@@ -163,6 +163,60 @@ end
     @test callback.weights ≈ 2 .* exp.(scores) ./ sum(exp.(scores))
 end
 
+# Some solvers (OptimizationLBFGSB, OptimizationIpopt, OptimizationMOI) build the
+# callback state without `p`. The rules must then use the problem's `p` instead of
+# evaluating the objectives with `nothing`. Each objective here reads `p`, so
+# `objectives(u, nothing)` would throw a MethodError.
+@testset "Callback state without p" begin
+    function p_test_problem(; adtype = NoAD(), manual_jac = true)
+        objectives = (u, p) -> [p[1] * (u[1] - 1)^2, p[2] * (u[1] + 1)^2]
+        jac = function (J, u, p)
+            J[1, 1] = 2 * p[1] * (u[1] - 1)
+            J[2, 1] = 2 * p[2] * (u[1] + 1)
+            return J
+        end
+        mof = if manual_jac
+            MultiObjectiveOptimizationFunction(objectives, adtype; jac)
+        else
+            MultiObjectiveOptimizationFunction(objectives, adtype)
+        end
+        return weighted_sum(OptimizationProblem(mof, [0.0], [1.0, 3.0]))
+    end
+    no_p_state(iter, z) = OptimizationBase.OptimizationState(iter = iter, u = [z])
+    with_p_state(prob, iter, z) = OptimizationBase.OptimizationState(
+        iter = iter, u = [z], p = prob.p
+    )
+    # (problem, rule) pairs; the second covers the `adtype` Jacobian path.
+    cases = (
+        (p_test_problem, prob -> GradientScale(prob; inertia = 0.0)),
+        (
+            () -> p_test_problem(; adtype = AutoForwardDiff(), manual_jac = false),
+            prob -> GradientScale(prob; inertia = 0.0),
+        ),
+        (p_test_problem, prob -> MiniMax(prob; η = 0.5)),
+        (p_test_problem, prob -> SoftAdapt(prob; α = 0.1)),
+        (p_test_problem, prob -> ReLoBRaLo(prob; α = 0.99, β = 0.0, rng = Xoshiro(1))),
+    )
+    for (build, make) in cases
+        # Separate problems: a rule mutates its problem's weight vector in place.
+        prob_a, prob_b = build(), build()
+        without_p = make(prob_a)
+        with_p = make(prob_b)
+        for (iter, z) in ((1, 0.0), (2, 0.5))
+            without_p(no_p_state(iter, z), 0.0)
+            with_p(with_p_state(prob_b, iter, z), 0.0)
+        end
+        @test without_p.weights ≈ with_p.weights
+        @test without_p.weights != ones(2)
+    end
+
+    # A `p` in the state still takes precedence over the captured one.
+    prob = p_test_problem()
+    callback = MiniMax(prob; η = 0.5)
+    callback(OptimizationBase.OptimizationState(iter = 1, u = [0.0], p = [2.0, 0.0]), 0.0)
+    @test callback.weights ≈ [1.0 + 0.5 * 2.0, 1.0]
+end
+
 @testset "Update guard" begin
     prob = adaptive_test_problem()
     callback = MiniMax(prob; η = 0.5)

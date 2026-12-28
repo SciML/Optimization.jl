@@ -35,6 +35,20 @@ import SciMLBase
     @time res = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 100)
     @test res.retcode == SciMLBase.ReturnCode.Success
 
+    # LBFGSB builds its callback state without `p`, so the adaptive-weight rules must
+    # fall back to the problem's `p` (these objectives index into it).
+    @testset "adaptive weights with state.p unset" begin
+        mof = OptimizationBase.MultiObjectiveOptimizationFunction(
+            (u, p) -> [p[1] * (u[1] - 1)^2, p[2] * (u[1] + 1)^2],
+            OptimizationBase.AutoForwardDiff()
+        )
+        sprob = OptimizationBase.weighted_sum(OptimizationProblem(mof, [0.0], [1.0, 3.0]))
+        callback = OptimizationBase.MiniMax(sprob; η = 0.5)
+        res = solve(sprob, OptimizationLBFGSB.LBFGSB(); callback, maxiters = 100)
+        @test res.retcode == ReturnCode.Success
+        @test all(callback.weights .> 1.0)
+    end
+
     x0 = (-pi):0.001:pi
     y0 = sin.(x0)
     data = MLUtils.DataLoader((x0, y0), batchsize = 126)
