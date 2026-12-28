@@ -251,7 +251,9 @@ _num_cons(cache::MOIOptimizationNLPCache) = length(cache.evaluator.lcons)
 Return a snapshot of the dual solution of an OptimizationMOI solve as a named tuple
 with fields `constraints` (problem constraint multipliers in constraint order),
 `lower` and `upper` (variable-bound multipliers in variable order, zero for absent
-bounds), and `reduced_costs` (`lower + upper`). Unavailable values are `nothing`.
+bounds), and `reduced_costs` (`lower + upper`). Unavailable values are `nothing`,
+including every dual field unless `DualStatus` is `FEASIBLE_POINT` or
+`NEARLY_FEASIBLE_POINT`.
 `get_dual(sol, i)` returns the multiplier of the `i`th problem constraint.
 Multipliers follow MOI's sign convention. The snapshot stays valid when the cache
 or optimizer is reused.

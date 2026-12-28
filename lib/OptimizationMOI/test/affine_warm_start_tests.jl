@@ -228,6 +228,38 @@ MathOptInterface.supports(::AffineStartMock, ::MathOptInterface.NLPBlock) = fals
         @test getdual(bad).constraints === nothing
         @test getdual(bad).reduced_costs === nothing
         # HiGHS may still return an infeasible primal point for diagnostics.
+
+        unbounded = OptimizationProblem(
+            OptimizationFunction((x, p) -> -x[1], AutoSymbolics()), [0.0];
+            lb = [0.0], ub = [Inf]
+        )
+        unbounded_sol = solve(unbounded, HiGHS.Optimizer(); output_flag = false)
+        @test MOI.get(unbounded_sol.original, MOI.DualStatus()) !== MOI.FEASIBLE_POINT
+        @test getdual(unbounded_sol).constraints === nothing
+        @test getdual(unbounded_sol).lower === nothing
+        @test getdual(unbounded_sol).upper === nothing
+        @test getdual(unbounded_sol).reduced_costs === nothing
+    end
+
+    @testset "Affine reinit may change a bound-free variable count" begin
+        f = OptimizationFunction((x, p) -> x[1]^2 + x[1], AutoSymbolics())
+        cache = init(OptimizationProblem(f, [0.0]), HiGHS.Optimizer(); output_flag = false)
+        OptimizationBase.reinit!(cache; u0 = zeros(2))
+        sol = solve!(cache)
+        @test sol.retcode == ReturnCode.Success
+        @test length(sol.u) == 2
+        @test sol.u[1] ≈ -0.5 atol = 1.0e-6
+        @test sol.objective ≈ -0.25 atol = 1.0e-6
+
+        starts = (lower = [0.1], upper = [-0.1])
+        mock_cache = init(OptimizationProblem(f, [0.0]), new_mock(); dual_values = starts)
+        old_u0 = copy(mock_cache.u0)
+        @test_throws ArgumentError OptimizationBase.reinit!(mock_cache; u0 = zeros(2))
+        @test mock_cache.u0 == old_u0
+        @test mock_cache.dual_start[] == starts
+        OptimizationBase.reinit!(mock_cache; u0 = zeros(2), dual_values = nothing)
+        @test length(mock_cache.u0) == 2
+        @test mock_cache.dual_start[] === nothing
     end
 
     @testset "All starts propagate through init, solve and reinit" begin
@@ -276,9 +308,14 @@ MathOptInterface.supports(::AffineStartMock, ::MathOptInterface.NLPBlock) = fals
                 @test_throws ArgumentError OptimizationBase.reinit!(cache; dual_values = bad)
             end
         end
-        cache = init(prob, new_mock())
+        starts = (constraints = [1.25, -0.5], lower = [0.1, 0.2, 0.3], upper = [-0.1, -0.2, -0.3])
+        cache = init(prob, new_mock(); dual_values = starts)
+        old_u0 = copy(cache.u0)
+        old_starts = cache.dual_start[]
         @test_throws ArgumentError OptimizationBase.reinit!(cache; u0 = [1.0])
+        @test cache.u0 == old_u0
         @test length(cache.u0) == 3
+        @test cache.dual_start[] == old_starts
         # A non-tuple start reaches the validator instead of the typed cache field.
         @test_throws ArgumentError init(prob, new_mock(); dual_values = [1.0])
         # Check only attributes that this HiGHS version explicitly rejects.

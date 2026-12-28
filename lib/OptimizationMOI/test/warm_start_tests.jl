@@ -95,6 +95,10 @@
         @test OptimizationMOI._is_point(MOI.FEASIBLE_POINT)
         @test !OptimizationMOI._is_point(MOI.INFEASIBILITY_CERTIFICATE)
         @test !OptimizationMOI._is_point(MOI.NO_SOLUTION)
+        @test OptimizationMOI._is_dual_point(MOI.FEASIBLE_POINT)
+        @test OptimizationMOI._is_dual_point(MOI.NEARLY_FEASIBLE_POINT)
+        @test !OptimizationMOI._is_dual_point(MOI.INFEASIBLE_POINT)
+        @test !OptimizationMOI._is_dual_point(MOI.UNKNOWN_RESULT_STATUS)
     end
 
     @testset "solution snapshots survive optimizer reuse" begin
@@ -163,5 +167,32 @@
             )
         )
         @test_throws MOI.UnsupportedAttribute solve!(cache)
+    end
+
+    @testset "Failed solves omit dual snapshots" begin
+        infeasible = OptimizationProblem(
+            OptimizationFunction(
+                (x, p) -> x[1], AutoForwardDiff();
+                cons = (res, x, p) -> (res[1] = x[1]; nothing)
+            ),
+            [0.0]; lb = [0.0], ub = [1.0], lcons = [2.0], ucons = [Inf]
+        )
+        bad = solve(infeasible, Ipopt.Optimizer(); print_level = 0)
+        @test MOI.get(bad.original, MOI.DualStatus()) == MOI.INFEASIBLE_POINT
+        @test getdual(bad).constraints === nothing
+        @test getdual(bad).lower === nothing
+        @test getdual(bad).upper === nothing
+        @test getdual(bad).reduced_costs === nothing
+        @test getdual(bad, 1) === nothing
+
+        unbounded = OptimizationProblem(
+            OptimizationFunction((x, p) -> -x[1], AutoForwardDiff()), [1.0]
+        )
+        unknown = solve(unbounded, Ipopt.Optimizer(); print_level = 0, maxiters = 20)
+        @test MOI.get(unknown.original, MOI.DualStatus()) == MOI.UNKNOWN_RESULT_STATUS
+        @test getdual(unknown).constraints === nothing
+        @test getdual(unknown).lower === nothing
+        @test getdual(unknown).upper === nothing
+        @test getdual(unknown).reduced_costs === nothing
     end
 end

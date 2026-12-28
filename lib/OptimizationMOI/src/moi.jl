@@ -90,21 +90,42 @@ function SciMLBase.reinit!(
         cache::MOIResultCache; p = missing, u0 = missing,
         dual_values = missing, interpret_symbolicmap = true
     )
-    if u0 !== missing && !(eltype(u0) <: Pair) && length(u0) != length(cache.u0)
-        throw(
-            ArgumentError(
-                "u0 must keep the original number of variables; an OptimizationMOI " *
-                    "cache has a fixed problem size, so create a new cache with `init` instead"
-            )
-        )
+    nvars = length(cache.u0)
+    if u0 !== missing && !(eltype(u0) <: Pair)
+        nvars = length(u0)
+        nvars == length(cache.u0) || _reject_incompatible_reinit_size(cache, nvars)
     end
-    dual_values === missing || _validate_dual_values(dual_values, _num_cons(cache), length(cache.u0))
+    if dual_values !== missing
+        _validate_dual_values(dual_values, _num_cons(cache), nvars)
+    elseif nvars != length(cache.u0)
+        _validate_dual_values(cache.dual_start[], _num_cons(cache), nvars)
+    end
     invoke(
         SciMLBase.reinit!, Tuple{SciMLBase.AbstractOptimizationCache}, cache;
         p, u0, interpret_symbolicmap
     )
     dual_values === missing || (cache.dual_start[] = deepcopy(dual_values))
     return cache
+end
+
+function _reject_incompatible_reinit_size(::MOIOptimizationNLPCache, nvars)
+    throw(
+        ArgumentError(
+            lazy"u0 must keep the original number of variables; an OptimizationMOI NLP cache has a fixed problem size, so create a new cache with `init` instead"
+        )
+    )
+end
+
+function _reject_incompatible_reinit_size(cache::MOIOptimizationCache, nvars)
+    for values in (cache.lb, cache.ub, cache.int)
+        values === nothing && continue
+        length(values) == nvars || throw(
+            ArgumentError(
+                lazy"u0 length $nvars does not match the affine cache bound metadata of length $(length(values))"
+            )
+        )
+    end
+    return
 end
 
 function _set_dual_starts!(opt, indices, values)
@@ -142,13 +163,16 @@ _is_point(status) = status ∉ (
     MOI.NEARLY_REDUCTION_CERTIFICATE,
 )
 
+_is_dual_point(status) =
+    status === MOI.FEASIBLE_POINT || status === MOI.NEARLY_FEASIBLE_POINT
+
 # Whether the first result is a primal and a dual point. A solver that does not report
 # a status keeps the plain `ResultCount` behavior for the primal and yields no duals.
 function _result_points(opt)
     MOI.get(opt, MOI.ResultCount()) >= 1 || return false, false
     primal = _moi_result(opt, MOI.PrimalStatus())
     dual = _moi_result(opt, MOI.DualStatus())
-    return primal === nothing || _is_point(primal), dual !== nothing && _is_point(dual)
+    return primal === nothing || _is_point(primal), dual !== nothing && _is_dual_point(dual)
 end
 
 # Duals of the given constraints, zero where a constraint is absent (`nothing`),

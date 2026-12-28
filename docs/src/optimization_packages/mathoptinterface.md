@@ -80,7 +80,9 @@ For MOI solvers, `get_dual(sol)` returns a snapshot of the dual solution with
 `constraints` (problem constraint multipliers in constraint order), `lower` and
 `upper` (variable-bound multipliers in variable order), and `reduced_costs`
 (`lower + upper`). Bound multipliers are zero where no bound exists, and an
-unavailable result is `nothing`. Values use MOI's dual sign convention.
+unavailable result is `nothing`. Dual fields are also `nothing` unless MOI reports
+`DualStatus` as `FEASIBLE_POINT` or `NEARLY_FEASIBLE_POINT`. Values use MOI's dual
+sign convention.
 `get_dual(sol, i)` returns the multiplier of the `i`th problem constraint.
 ModelingToolkit systems may canonicalize constraint expressions, so multiplier
 signs follow the canonicalized rows rather than the original equation's left side.
@@ -137,10 +139,14 @@ solution has `x ≈ 3`.
 `get_dual` snapshots remain valid when the cache or optimizer is reused, but
 `sol.original` may be emptied when an optimizer instance is reused. Changing `p`
 with `reinit!` is supported for affine and quadratic problems, whose expressions
-are re-evaluated on every solve. An OptimizationMOI cache has a fixed problem
-size, so `reinit!` rejects a `u0` with a different number of variables. Ipopt may
-not compute fixed-variable bound multipliers with its default
-`fixed_variable_treatment`; consult its options when those multipliers are needed.
+are re-evaluated on every solve. An NLP cache has a fixed problem size, so
+`reinit!` rejects a `u0` with a different number of variables. An affine or
+quadratic cache may change the variable count when `lb`, `ub`, and `int` are
+absent or already match the new length; otherwise `reinit!` rejects the update.
+Incoming or retained bound starts must match the resulting variable count, or
+`dual_values = nothing` must clear them. Ipopt may not compute fixed-variable
+bound multipliers with its default `fixed_variable_treatment`; consult its
+options when those multipliers are needed.
 
 ```@autodocs
 Modules = [OptimizationMOI]
