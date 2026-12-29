@@ -3,6 +3,7 @@ using SafeTestsets, Test
 @testset "OptimizationBase AD" begin
     include("enzyme_lagrangian_hessian.jl")
     include("enzyme_oop_hessian_products.jl")
+    include("sparse_enzyme_cons_jacobian.jl")
     @safetestset "despecialize: Enzyme" include("despecialize_enzyme.jl")
     @safetestset "despecialize: fallbacks" include("despecialize_fallbacks.jl")
     @safetestset "unused preparations" include("unused_preparations.jl")

@@ -200,28 +200,36 @@ function _instantiate_function(
     _ad_jac_jvp = cons_jvp == true && f.cons !== nothing && f.cons_jvp === nothing &&
         f.cons_j === nothing && !_native_jvp(adtype)
     _any_ad_jac = _need_cons_jac || _ad_jac_vjp || _ad_jac_jvp
-    cons_oop_p = if _any_ad_jac
-        let f = f, num_cons = num_cons
+    cons_jac_args = if !_any_ad_jac
+        nothing
+    elseif adtype.dense_ad isa ADTypes.AutoEnzyme
+        # Give Enzyme the writable output explicitly and keep its allocation outside AD.
+        let cons = f.cons, num_cons = num_cons
+            (x, p) -> (cons, zeros(_cons_out_eltype(x, p), num_cons))
+        end
+    else
+        cons_oop_p = let f = f, num_cons = num_cons
             function (x, p)
                 res = zeros(_cons_out_eltype(x, p), num_cons)
                 f.cons(res, x, p)
                 return res
             end
         end
-    else
-        nothing
+        (x, p) -> (cons_oop_p,)
     end
-    prep_jac = _any_ad_jac ? prepare_jacobian(cons_oop_p, adtype, x, Constant(p)) : nothing
+    prep_jac = _any_ad_jac ?
+        prepare_jacobian(cons_jac_args(x, p)..., adtype, x, Constant(p)) : nothing
     # Fills `J` at `θ` and the construction `p`, for the products built through the Jacobian.
     # They keep the coloring, which the pullback/pushforward paths below have to drop by
     # falling back to `adtype.dense_ad`.
     ad_cons_jac! = if _ad_jac_vjp || _ad_jac_jvp
-        let cons_oop_p = cons_oop_p, prep_jac = prep_jac, adtype = adtype, p = p, Tx0 = Tx0
+        let cons_jac_args = cons_jac_args, prep_jac = prep_jac, adtype = adtype, p = p, Tx0 = Tx0
             function (J, θ)
+                args = cons_jac_args(θ, p)
                 return if _prep_valid(Tx0, θ)
-                    jacobian!(cons_oop_p, J, prep_jac, adtype, θ, Constant(p))
+                    jacobian!(args..., J, prep_jac, adtype, θ, Constant(p))
                 else
-                    jacobian!(cons_oop_p, J, adtype, θ, Constant(p))
+                    jacobian!(args..., J, adtype, θ, Constant(p))
                 end
             end
         end
@@ -232,13 +240,14 @@ function _instantiate_function(
     ad_jac_buffer() = fill!(similar(sparsity_pattern(prep_jac), eltype(x)), zero(eltype(x)))
 
     if _need_cons_jac
-        cons_j! = let cons_oop_p = cons_oop_p, prep_jac = prep_jac,
+        cons_j! = let cons_jac_args = cons_jac_args, prep_jac = prep_jac,
                 adtype = adtype, p = p, Tx0 = Tx0, Tp0 = Tp0
             function (J, θ, p = p)
+                args = cons_jac_args(θ, p)
                 if _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
-                    jacobian!(cons_oop_p, J, prep_jac, adtype, θ, Constant(p))
+                    jacobian!(args..., J, prep_jac, adtype, θ, Constant(p))
                 else
-                    jacobian!(cons_oop_p, J, adtype, θ, Constant(p))
+                    jacobian!(args..., J, adtype, θ, Constant(p))
                 end
                 return size(J, 1) == 1 ? vec(J) : J
             end
