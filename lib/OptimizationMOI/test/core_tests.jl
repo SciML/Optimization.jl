@@ -471,6 +471,17 @@ end
         ]
         res .= lH[[1, 3, 4]]
     end
+    # A packed Lagrangian Hessian needs no per-constraint workspaces, even
+    # without a sparsity prototype.
+    dense = OptimizationFunction(rosenbrock, AutoForwardDiff(); cons, lag_h = lagh)
+    dense_prob = OptimizationProblem(dense, x0, _p, lcons = [1.0, 0.5], ucons = [1.0, 0.5])
+    evaluator = init(dense_prob, Ipopt.Optimizer()).evaluator
+    @test isnothing(evaluator.f.lag_hess_prototype)
+    @test all(isempty, evaluator.cons_H)
+    h = zeros(3)
+    MathOptInterface.eval_hessian_lagrangian(evaluator, h, x0, 1.0, [2.0, 3.0])
+    @test h == [6.0, 3.0, 6.0]
+
     lag_hess_prototype = sparse([1 1; 0 1])
 
     optprob = OptimizationFunction(

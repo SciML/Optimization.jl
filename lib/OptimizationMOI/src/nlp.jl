@@ -158,16 +158,15 @@ function MOIOptimizationNLPCache(
     else
         similar(f.cons_jac_prototype, T)
     end
-    lagh = !isnothing(f.lag_hess_prototype)
 
-    H = if lagh # lag hessian takes precedence
+    H = if !isnothing(f.lag_hess_prototype) # lag hessian takes precedence
         similar(f.lag_hess_prototype, T)
     elseif !isnothing(f.hess_prototype)
         similar(f.hess_prototype, T)
     else
         zeros(T, n, n)
     end
-    cons_H = if lagh
+    cons_H = if f.lag_h !== nothing
         Matrix{T}[zeros(T, 0, 0) for i in 1:num_cons] # No need to allocate this up if using lag hessian
     elseif isnothing(f.cons_hess_prototype)
         Matrix{T}[zeros(T, n, n) for i in 1:num_cons]
