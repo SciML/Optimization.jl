@@ -956,6 +956,38 @@ end
     @test nnz(lag_H) == 5
 end
 
+@testset "implicit sparse ReverseDiff Hessian backend" begin
+    for compile in (false, true)
+        rd = AutoReverseDiff(compile)
+        ad = AutoSparse(rd)
+        first_ad, second_ad = OptimizationBase.generate_sparse_adtype(ad)
+        @test first_ad.dense_ad isa AutoReverseDiff
+        @test second_ad.dense_ad isa DifferentiationInterface.SecondOrder
+        @test second_ad.dense_ad.outer isa AutoForwardDiff
+        @test typeof(second_ad.dense_ad.inner) === typeof(rd)
+
+        optf = OptimizationFunction{false}(rosenbrock, ad)
+        optprob = OptimizationBase.instantiate_function(
+            optf, x0, ad, nothing, 0; g = true, h = true
+        )
+        @test Array(optprob.hess(x0)) ≈ H1
+    end
+
+    explicit_rr = AutoSparse(
+        DifferentiationInterface.SecondOrder(AutoReverseDiff(), AutoReverseDiff())
+    )
+    _, second_rr = OptimizationBase.generate_sparse_adtype(explicit_rr)
+    @test second_rr.dense_ad.outer isa AutoReverseDiff
+    @test second_rr.dense_ad.inner isa AutoReverseDiff
+
+    explicit_fr = AutoSparse(
+        DifferentiationInterface.SecondOrder(AutoForwardDiff(), AutoReverseDiff())
+    )
+    _, second_fr = OptimizationBase.generate_sparse_adtype(explicit_fr)
+    @test second_fr.dense_ad.outer isa AutoForwardDiff
+    @test second_fr.dense_ad.inner isa AutoReverseDiff
+end
+
 @testset "sparse constraint Jacobians use live parameters" begin
     objective(x, p) = sum(abs2, x)
     constraints(x, p) = [p[1] * x[1]]
