@@ -3,7 +3,6 @@ using OptimizationOptimJL,
     Random, ModelingToolkit, OptimizationBase.OptimizationBase.DifferentiationInterface
 using Test
 import SciMLBase
-import FiniteDiff
 
 struct CallbackTester
     dim::Int
