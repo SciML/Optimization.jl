@@ -286,9 +286,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
             end
         end
         u0_type = eltype(cache.u0)
-        # Only a method that needs the Hessian gets a `TwiceDifferentiable`: its Hessian
-        # buffer is dense `alloc_H(u0) = u0 * u0'` without a `hess_prototype`, which a
-        # first-order or zeroth-order method never reads (issue #893).
+        # The default Hessian buffer uses quadratic storage in the number of variables.
         optim_f = if SciMLBase.requireshessian(cache.opt)
             Optim.TwiceDifferentiable(
                 _loss, gg, fg!, hh, cache.u0,

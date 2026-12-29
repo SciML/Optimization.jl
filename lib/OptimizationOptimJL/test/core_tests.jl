@@ -451,10 +451,6 @@ end
         @test sol_c.retcode isa SciMLBase.ReturnCode.T
     end
 
-    # Regression test for https://github.com/SciML/Optimization.jl/issues/893: the
-    # unconstrained path used to wrap every Optim method in a `TwiceDifferentiable`,
-    # whose default Hessian buffer is a dense `n × n` matrix (allocated and copied once)
-    # that a first-order method never reads.
     @testset "Issue #893: no dense Hessian buffer for first-order methods" begin
         n = 2000
         dense_hessian_bytes = n^2 * sizeof(Float64)
