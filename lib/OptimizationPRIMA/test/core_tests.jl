@@ -31,6 +31,19 @@ import SciMLBase
     sol_maxit = OptimizationBase.solve(prob, UOBYQA(), maxiters = 3)
     @test sol_maxit.retcode == SciMLBase.ReturnCode.MaxIters
 
+    @testset "cache_store_prob" begin
+        cache = OptimizationBase.init(prob, NEWUOA(); maxiters = 1000)
+        @test cache.prob === nothing
+        @test OptimizationBase.solve!(cache).cache.prob === nothing
+        cache = OptimizationBase.init(
+            prob, NEWUOA(); maxiters = 1000, cache_store_prob = Val(true)
+        )
+        @test cache.prob === prob
+        sol = OptimizationBase.solve!(cache)
+        @test sol.cache.prob === prob
+        @test 10 * sol.objective < l1
+    end
+
     @testset "sciml_prima_retcode enum mapping" begin
         m = OptimizationPRIMA.sciml_prima_retcode
         # PRIMA treats both SMALL_TR_RADIUS and FTARGET_ACHIEVED as success.
@@ -78,4 +91,22 @@ import SciMLBase
     prob = OptimizationProblem(optprob, x0, _p, lcons = [10], ucons = [50])
     sol = OptimizationBase.solve(prob, COBYLA(), maxiters = 1000)
     @test 10 * sol.objective < l1
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        for (T, expected_id) in (
+                (UOBYQA, :prima_uobyqa),
+                (NEWUOA, :prima_newuoa),
+                (BOBYQA, :prima_bobyqa),
+                (LINCOA, :prima_lincoa),
+                (COBYLA, :prima_cobyla),
+            )
+            s = SciMLBase.alg_spec(T)
+            @test s isa SciMLBase.OptimizationAlgSpec
+            @test s.id === expected_id
+            @test s.derivative_free === true
+            @test SciMLBase.alg_spec(T()) == s
+        end
+    end
 end

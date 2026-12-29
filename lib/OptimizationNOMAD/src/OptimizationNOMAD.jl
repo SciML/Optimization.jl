@@ -102,15 +102,11 @@ function SciMLBase.__solve(
         end
         opt_setup = NOMAD.NomadProblem(length(prob.u0), 1, ["OBJ"], bb; bounds...)
     else
-        eqinds = findall(i -> prob.lcons[i] == prob.ucons[i], 1:length(prob.ucons))
         bbcons = function (x)
             l = _loss(x)
             c = zeros(eltype(x), length(prob.ucons))
             prob.f.cons(c, x, prob.p)
-            c -= prob.ucons
-            if !isempty(eqinds)
-                c[eqinds] = abs.(c[eqinds])
-            end
+            c .= max.(prob.lcons .- c, c .- prob.ucons)
             success = !isnan(l) && !isinf(l)
             count_eval = true
             return (success, count_eval, vcat(l, c))
@@ -123,8 +119,8 @@ function SciMLBase.__solve(
     end
 
     __map_optimizer_args!(
-        prob, opt_setup, maxiters = maxiters, maxtime = maxtime,
-        abstol = abstol, reltol = reltol, verbose = verbose; kwargs...
+        prob, opt_setup; maxiters, maxtime,
+        abstol, reltol, verbose, kwargs...
     )
 
     t0 = time()
@@ -134,7 +130,7 @@ function SciMLBase.__solve(
     return SciMLBase.build_solution(
         SciMLBase.DefaultOptimizationCache(prob.f, prob.p), opt,
         opt_res.x_best_feas, first(opt_res.bbo_best_feas);
-        original = opt_res, stats = stats
+        original = opt_res, stats
     )
 end
 

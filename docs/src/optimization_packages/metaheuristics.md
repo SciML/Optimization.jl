@@ -32,8 +32,6 @@ A `Metaheuristics` Single-Objective algorithm is called using one of the followi
   - Simulated Annealing: `SA()`
   - Whale Optimization Algorithm: `WOA()`
 
-`Metaheuristics` also performs [`Multiobjective optimization`](https://jmejia8.github.io/Metaheuristics.jl/stable/examples/#Multiobjective-Optimization), but this is not yet supported by `Optimization`.
-
 Each optimizer sets default settings based on the optimization problem, but specific parameters can be set as shown in the original [`Documentation`](https://jmejia8.github.io/Metaheuristics.jl/stable/algorithms/)
 
 Additionally, `Metaheuristics` common settings which would be defined by [`Metaheuristics.Options`](https://jmejia8.github.io/Metaheuristics.jl/stable/api/#Metaheuristics.Options) can be simply passed as special keyword arguments to `solve` without the need to use the `Metaheuristics.Options` struct.
@@ -71,8 +69,8 @@ Anything else from Metaheuristics.jl must be imported from Metaheuristics direct
 
 ## Notes
 
-The algorithms in [`Metaheuristics`](https://github.com/jmejia8/Metaheuristics.jl) are performing global optimization on problems without
-constraint equations. However, lower and upper constraints set by `lb` and `ub` in the `OptimizationProblem` are required.
+The algorithms in [`Metaheuristics`](https://github.com/jmejia8/Metaheuristics.jl) perform global optimization. Lower and upper bounds set by
+`lb` and `ub` in the `OptimizationProblem` are required. Constraint equations are supported by the algorithms listed below.
 
 ## Examples
 
@@ -96,4 +94,51 @@ sol = solve(prob, ECA(), use_initial = true, maxiters = 100000, maxtime = 1000.0
 
 ### With Constraint Equations
 
-While `Metaheuristics.jl` supports such constraints, `Optimization.jl` currently does not relay these constraints.
+Constraints `lcons ≤ cons(x) ≤ ucons` are passed to the algorithms that support constraints
+according to the algorithm table of the Metaheuristics.jl documentation: `ECA`, `DE`, `PSO`,
+`SA`, `GA` (including `BRKGA`), `SHADE`, `εDE` and `CSO`, as well as the multi-objective
+`NSGA2`, `NSGA3`, `SMS_EMOA`, `SPEA2` and `CCMO`. A constraint with `lcons[i] == ucons[i]` is
+an equality constraint, and every finite bound of the other constraints is an inequality
+constraint. The algorithms prefer solutions with a lower sum of constraint violations and compare
+the objective of solutions with equal violation sums. Equality constraints are considered
+satisfied within the tolerance `h_tol` of `Metaheuristics.Options`, which defaults to zero.
+
+```@example Metaheuristics
+cons(res, x, p) = (res .= [x[1]^2 + x[2]^2])
+f = OptimizationFunction(rosenbrock; cons)
+prob = OptimizationProblem(f, x0, p, lb = [-1.0, -1.0], ub = [1.0, 1.0],
+    lcons = [-Inf], ucons = [0.5])
+sol = solve(prob, DE())
+```
+
+For a multi-objective function, which returns the objective values together with its own
+constraint values `(F, g, h)`, the constraints given by `cons` are appended to `g` and `h`.
+
+## Multi-objective optimization
+
+The ZDT1 example returns two objective values and empty vectors for the inequality
+and equality constraints.
+
+```@example MOO-Metaheuristics
+using OptimizationBase
+using OptimizationMetaheuristics: Metaheuristics
+using Statistics: mean
+
+function zdt1(x)
+    f1 = x[1]
+    g = 1 + 9 * mean(x[2:end])
+    f2 = g * (1 - sqrt(f1 / g))
+    return [f1, f2], Float64[], Float64[]
+end
+
+objective = MultiObjectiveOptimizationFunction((x, p) -> zdt1(x))
+prob = OptimizationProblem(objective, fill(0.5, 3); lb = zeros(3), ub = ones(3))
+
+weights = Metaheuristics.gen_ref_dirs(2, 100)
+sol1 = solve(prob, Metaheuristics.NSGA2(); maxiters = 100, use_initial = true)
+sol2 = solve(prob, Metaheuristics.NSGA3(); maxiters = 100, use_initial = true)
+sol3 = solve(prob, Metaheuristics.SPEA2(); maxiters = 100, use_initial = true)
+sol4 = solve(prob, Metaheuristics.CCMO(Metaheuristics.NSGA2(N = 100, p_m = 0.001)); maxiters = 100)
+sol5 = solve(prob, Metaheuristics.MOEAD_DE(weights); maxiters = 100, use_initial = true)
+sol6 = solve(prob, Metaheuristics.SMS_EMOA(); maxiters = 100, use_initial = true)
+```
