@@ -10,9 +10,93 @@ import DifferentiationInterface: prepare_gradient, prepare_hessian, prepare_hvp,
     gradient!, hessian!, hvp!, jacobian!, gradient, hessian,
     hvp, jacobian
 using ADTypes: ADTypes, AbstractADType
-using SparseConnectivityTracer: SparseConnectivityTracer, TracerSparsityDetector
+using SparseConnectivityTracer: SparseConnectivityTracer, TracerSparsityDetector,
+    TracerLocalSparsityDetector
 using SparseMatrixColorings: SparseMatrixColorings, GreedyColoringAlgorithm,
     sparsity_pattern
+
+# The coloring of a sparse `lag_h` and the coordinates its vector form writes
+# (`lag_hess_structure`) are fixed by the Hessian pattern detected at the construction `p`.
+# The decompression would alias an entry outside that pattern into other entries, so the
+# methods that take a call-time `p` check the pattern at that `p` first.
+mutable struct LagHessPatternGuard{F, X, D}
+    const lagrangian::F
+    const x::X # the point the pattern was detected at
+    const detector::D
+    const pattern::SparseMatrixCSC{Bool, Int} # the entries the coloring can represent
+    const initial_p::Any
+    checked_p::Any
+    checked_objective::Bool
+    checked_weights::BitVector
+end
+
+# The structural entries of the coloring's pattern: the stored entries of a sparse matrix
+# (stored zeros included, as the coloring counts them), the nonzeros of a dense one.
+function structural_pattern(A::SparseMatrixCSC)
+    rows, cols, _ = findnz(A)
+    return SparseArrays.sparse(rows, cols, true, size(A)...)
+end
+structural_pattern(A::AbstractMatrix) = SparseArrays.sparse(map(!iszero, A))
+
+# The vector form of a sparse `lag_h`: for a sparse `H`, its entries at the coordinates of
+# `lag_hess_structure`. A known sparsity pattern given as a dense matrix makes
+# `lag_hess_prototype` and `H` dense; solvers then declare the whole triangle, so the dense
+# lower triangle is written row by row.
+function _pack_lag_hess!(h, H::SparseMatrixCSC)
+    rows, cols, vals = findnz(H)
+    k = 0
+    for (i, j, v) in zip(rows, cols, vals)
+        if i <= j
+            k += 1
+            h[k] = v
+        end
+    end
+    return
+end
+_pack_lag_hess!(h, H::AbstractMatrix) = _pack_lower_triangle!(h, H)
+
+function lag_hess_pattern_guard(lagrangian, x, num_cons, soadtype, lag_prep, p)
+    return LagHessPatternGuard(
+        lagrangian, copy(x), ADTypes.sparsity_detector(soadtype),
+        structural_pattern(lag_prep.coloring_result.A), p, p, true, trues(num_cons)
+    )
+end
+
+function detect_lag_pattern(g::LagHessPatternGuard, θ, p, σ, λ)
+    point = g.detector isa TracerLocalSparsityDetector ? θ : g.x
+    weight = iszero(σ) ? zero(σ) : one(σ)
+    weights = map(v -> iszero(v) ? zero(v) : one(v), λ)
+    return ADTypes.hessian_sparsity(
+        x -> g.lagrangian(x, weight, weights, p), point, g.detector
+    )
+end
+
+function check_lag_pattern!(g::LagHessPatternGuard, θ, p, σ, λ)
+    objective = !iszero(σ)
+    local_check = g.detector isa TracerLocalSparsityDetector && p !== g.initial_p
+    if !local_check && g.checked_p === p && (g.checked_objective || !objective) &&
+            length(λ) == length(g.checked_weights) &&
+            all(((v, checked),) -> iszero(v) || checked, zip(λ, g.checked_weights))
+        return nothing
+    end
+    for I in findall(!iszero, detect_lag_pattern(g, θ, p, σ, λ))
+        i, j = Tuple(I)
+        g.pattern[i, j] || throw(
+            ArgumentError(
+                "The Lagrangian Hessian at this `p` has a nonzero entry at ($i, $j), outside \
+                the sparsity pattern detected when the function was instantiated. Its \
+                coloring and the coordinates of `lag_h`'s vector form (`lag_hess_structure`) \
+                cannot represent that entry. Instantiate the problem again at this `p`, or \
+                declare a pattern that holds for every `p` with \
+                `AutoSparse(ad; sparsity_detector = ADTypes.KnownHessianSparsityDetector(H))`."
+            )
+        )
+    end
+    g.checked_p = p
+    g.checked_objective = objective
+    g.checked_weights = BitVector(!iszero(v) for v in λ)
+    return nothing
+end
 
 function instantiate_function(
         f::OptimizationFunction{true}, x, adtype::ADTypes.AutoSparse{<:AbstractADType},
@@ -168,23 +252,32 @@ function _instantiate_function(
         end
     end
 
-    function cons_oop(x)
-        _res = zeros(eltype(x), num_cons)
-        f.cons(_res, x, p)
-        return _res
+    cons_oop = let f = f, p = p, num_cons = num_cons
+        function _cons_oop(x)
+            _res = zeros(eltype(x), num_cons)
+            f.cons(_res, x, p)
+            return _res
+        end
+        function _cons_oop(x, i)
+            _res = zeros(eltype(x), num_cons)
+            f.cons(_res, x, p)
+            return _res[i]
+        end
+        _cons_oop
     end
 
-    function cons_oop(x, i)
-        _res = zeros(eltype(x), num_cons)
-        f.cons(_res, x, p)
-        return _res[i]
-    end
-
-    function lagrangian(θ, σ, λ, p)
-        if eltype(θ) <: SparseConnectivityTracer.AbstractTracer || !iszero(θ)
-            return σ * f.f(θ, p) + dot(λ, cons_oop(θ))
-        else
-            return dot(λ, cons_oop(θ))
+    # Keep the constraint buffer local so Enzyme can differentiate through its writes. At σ = 0
+    # the objective is left out; the Hessian is prepared at σ = 1, so its entries are in the
+    # sparsity pattern.
+    lagrangian = let f = f, num_cons = num_cons
+        function (θ, σ, λ, p)
+            c = zeros(eltype(θ), num_cons)
+            f.cons(c, θ, p)
+            if !iszero(σ)
+                return σ * f.f(θ, p) + _weighted_constraints(λ, c)
+            else
+                return _weighted_constraints(λ, c)
+            end
         end
     end
 
@@ -321,60 +414,39 @@ function _instantiate_function(
         )
         lag_hess_prototype = lag_prep.coloring_result.A
         lag_hess_colors = lag_prep.coloring_result.color
+        lag_guard = lag_hess_pattern_guard(lagrangian, x, num_cons, soadtype, lag_prep, p)
 
+        # Also for σ = 0: the Lagrangian then leaves out the objective.
         function lag_h!(H::AbstractMatrix, θ, σ, λ)
-            return if σ == zero(eltype(θ))
-                cons_h!(H, θ)
-                H *= λ
-            else
-                hessian!(
-                    lagrangian, H, lag_prep, soadtype, θ,
-                    Constant(σ), Constant(λ), Constant(p)
-                )
-            end
+            return hessian!(
+                lagrangian, H, lag_prep, soadtype, θ, Constant(σ), Constant(λ), Constant(p)
+            )
         end
 
         function lag_h!(h, θ, σ, λ)
             H = hessian(
                 lagrangian, lag_prep, soadtype, θ, Constant(σ), Constant(λ), Constant(p)
             )
-            k = 0
-            rows, cols, _ = findnz(H)
-            for (i, j) in zip(rows, cols)
-                if i <= j
-                    k += 1
-                    h[k] = H[i, j]
-                end
-            end
+            _pack_lag_hess!(h, H)
             return
         end
 
         if p !== SciMLBase.NullParameters() && p !== nothing
             function lag_h!(H::AbstractMatrix, θ, σ, λ, p)
-                return if σ == zero(eltype(θ))
-                    cons_h(H, θ)
-                    H *= λ
-                else
-                    hessian!(
-                        lagrangian, H, lag_prep, soadtype, θ,
-                        Constant(σ), Constant(λ), Constant(p)
-                    )
-                end
+                check_lag_pattern!(lag_guard, θ, p, σ, λ)
+                return hessian!(
+                    lagrangian, H, lag_prep, soadtype, θ,
+                    Constant(σ), Constant(λ), Constant(p)
+                )
             end
 
             function lag_h!(h, θ, σ, λ, p)
+                check_lag_pattern!(lag_guard, θ, p, σ, λ)
                 H = hessian(
                     lagrangian, lag_prep, soadtype, θ,
                     Constant(σ), Constant(λ), Constant(p)
                 )
-                k = 0
-                rows, cols, _ = findnz(H)
-                for (i, j) in zip(rows, cols)
-                    if i <= j
-                        k += 1
-                        h[k] = H[i, j]
-                    end
-                end
+                _pack_lag_hess!(h, H)
                 return
             end
         end
@@ -553,8 +625,15 @@ function _instantiate_function(
         end
     end
 
-    function lagrangian(θ, σ, λ, p)
-        return σ * f.f(θ, p) + dot(λ, f.cons(θ, p))
+    # At σ = 0 the objective is left out, as in the in-place method above.
+    lagrangian = let f = f
+        function (θ, σ, λ, p)
+            if !iszero(σ)
+                return σ * f.f(θ, p) + _weighted_constraints(λ, f.cons(θ, p))
+            else
+                return _weighted_constraints(λ, f.cons(θ, p))
+            end
+        end
     end
 
     cons_jac_prototype = f.cons_jac_prototype
@@ -676,29 +755,20 @@ function _instantiate_function(
             Constant(ones(eltype(x), num_cons)), Constant(p)
         )
         function lag_h!(θ, σ, λ)
-            if σ == zero(eltype(θ))
-                return λ .* cons_h!(θ)
-            else
-                hess = hessian(
-                    lagrangian, lag_prep, soadtype, θ,
-                    Constant(σ), Constant(λ), Constant(p)
-                )
-                return hess
-            end
+            return hessian(
+                lagrangian, lag_prep, soadtype, θ, Constant(σ), Constant(λ), Constant(p)
+            )
         end
         lag_hess_prototype = lag_prep.coloring_result.A
         lag_hess_colors = lag_prep.coloring_result.color
+        lag_guard = lag_hess_pattern_guard(lagrangian, x, num_cons, soadtype, lag_prep, p)
 
         if p !== SciMLBase.NullParameters() && p !== nothing
             function lag_h!(θ, σ, λ, p)
-                if σ == zero(eltype(θ))
-                    return λ .* cons_h!(θ)
-                else
-                    hess = hessian(
-                        lagrangian, lag_prep, θ, Constant(σ), Constant(λ), Constant(p)
-                    )
-                    return hess
-                end
+                check_lag_pattern!(lag_guard, θ, p, σ, λ)
+                return hessian(
+                    lagrangian, lag_prep, soadtype, θ, Constant(σ), Constant(λ), Constant(p)
+                )
             end
         end
     elseif lag_h == true && f.cons !== nothing

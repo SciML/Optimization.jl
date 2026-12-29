@@ -327,7 +327,20 @@ The write order is: the upper-triangle entries (`i ≤ j`) of the sparse
 Lagrangian Hessian prototype, enumerated in `findnz` (CSC, column-major)
 order. This order is part of the public API contract of `lag_h` and is
 frozen: changing it silently breaks every consumer that declared a
-structure against it.
+structure against it. A known sparsity pattern given as a dense matrix makes
+`lag_hess_prototype` dense; the vector form then writes the whole lower triangle row by row,
+as for a dense backend.
+
+The structure is detected at the `p` the function was instantiated with. Calling `lag_h`
+with a `p` whose Lagrangian Hessian has an entry outside it throws an `ArgumentError`;
+instantiate the function again at that `p`, or give the `AutoSparse` backend a sparsity
+detector whose pattern holds for every `p` (e.g. `ADTypes.KnownHessianSparsityDetector`).
+The check accounts for the objective and constraints with nonzero weights. A successful
+check can be reused while `p` is the same object and no previously unchecked terms become
+active, so a change to `p` in place that adds an entry is not caught. With a local
+sparsity detector, checks for a different `p` use the current point.
+The original coloring is local to the instantiation point, so an entry that appears only
+at another point may still be missed when using the original `p`.
 """
 function lag_hess_structure(prototype::SparseMatrixCSC)
     rows, cols, _ = findnz(prototype)
