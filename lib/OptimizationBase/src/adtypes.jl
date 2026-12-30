@@ -44,6 +44,13 @@ Note that only the unspecified derivative functions are defined. For example,
 if a `hess` function is supplied to the `OptimizationFunction`, then the
 Hessian is not defined via FiniteDiff.
 
+The generated objective `hess` and `fgh` compute the Hessian from one-sided second
+differences of the objective, sampling only on the `dir` side of the point. The step
+of each entry is enlarged from `sqrt(eps)` until roundoff is small and then checked
+for truncation error. Passing `relstep` or `absstep` instead fixes the step to
+those values. `fdtype` applies to the gradient part of `fgh`; `fdtype` and
+`fdhtype` do not change the objective Hessian stencil.
+
 ## Constructor
 
 ```julia
