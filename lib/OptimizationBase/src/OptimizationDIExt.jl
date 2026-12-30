@@ -61,6 +61,34 @@ end
     return Tp <: Number ? promote_type(Tu, Tp) : Tu
 end
 
+function _finite_diff_cons_jvp_wrapper(cons, cons_oop, x, p, num_cons)
+    T = _cons_out_eltype(x, p)
+    T === eltype(x) && return cons_oop
+    applicable(cons, Vector{T}(), x, p) || return cons_oop
+
+    # A nested kernel can reject the destination even when the callback accepts it.
+    res = zeros(T, num_cons)
+    try
+        cons(res, x, p)
+    catch err
+        err isa MethodError || rethrow()
+        args = err.args
+        args isa Tuple && any(arg -> arg === res, args) || rethrow()
+        state_res = Vector{eltype(x)}()
+        state_args = map(arg -> arg === res ? state_res : arg, args)
+        applicable(err.f, state_args...) || rethrow()
+        return cons_oop
+    end
+
+    return function (θ)
+        Tθ = _cons_out_eltype(θ, p)
+        Tout = applicable(cons, Vector{Tθ}(), θ, p) ? Tθ : eltype(θ)
+        out = zeros(Tout, num_cons)
+        cons(out, θ, p)
+        return out
+    end
+end
+
 function instantiate_function(
         f::OptimizationFunction{true}, x, ::ADTypes.AutoSparse{<:ADTypes.AutoSymbolics},
         args...; kwargs...
@@ -372,11 +400,16 @@ function _instantiate_function(
     elseif _ad_jac_jvp
         _cons_jvp_through_jacobian(_ad_cons_jac!, zeros(eltype(x), num_cons, length(x)))
     else
+        pushforward_cons = if adtype isa ADTypes.AutoFiniteDiff
+            _finite_diff_cons_jvp_wrapper(f.cons, cons_oop, x, p, num_cons)
+        else
+            cons_oop
+        end
         _prep_pushforward = prepare_pushforward(
-            cons_oop, adtype, x, (ones(eltype(x), length(x)),)
+            pushforward_cons, adtype, x, (ones(eltype(x), length(x)),)
         )
-        let cons_oop = cons_oop, _prep_pushforward = _prep_pushforward, adtype = adtype
-            (J, θ, v) -> only(pushforward!(cons_oop, (J,), _prep_pushforward, adtype, θ, (v,)))
+        let pushforward_cons = pushforward_cons, _prep_pushforward = _prep_pushforward, adtype = adtype
+            (J, θ, v) -> only(pushforward!(pushforward_cons, (J,), _prep_pushforward, adtype, θ, (v,)))
         end
     end
     conshess_sparsity = f.cons_hess_prototype
