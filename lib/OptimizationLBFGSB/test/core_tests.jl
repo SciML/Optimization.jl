@@ -155,16 +155,6 @@ import SciMLBase
         nboxes = count(t -> t === Core.Box, something(src.ssavaluetypes, []))
         @test nboxes == 0
     end
-end
-
-if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
-    @testset "alg_spec" begin
-        s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
-        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
-        @test s.id === :lbfgsb
-        @test s.provider === :lbfgsb
-        @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
-    end
 
     # under MaxSense LBFGSB minimizes -f (apply_sense); the callback must still see f (#858)
     @testset "Callback objective is in the user's sign ($sense)" for sense in (
@@ -179,5 +169,15 @@ if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBas
         @test !isempty(seen)
         @test all(o ≈ f(u, nothing) && l == o for (u, o, l) in seen)
         @test sol.objective ≈ f(sol.u, nothing)
+    end
+end
+
+if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
+    @testset "alg_spec" begin
+        s = OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB)
+        @test s isa OptimizationBase.SciMLBase.OptimizationAlgSpec
+        @test s.id === :lbfgsb
+        @test s.provider === :lbfgsb
+        @test OptimizationBase.SciMLBase.alg_spec(OptimizationLBFGSB.LBFGSB()) == s
     end
 end
