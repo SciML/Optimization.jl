@@ -958,7 +958,7 @@ end
 
 @testset "implicit sparse ReverseDiff Hessian backend" begin
     for compile in (false, true)
-        rd = AutoReverseDiff(compile)
+        rd = AutoReverseDiff(; compile)
         ad = AutoSparse(rd)
         first_ad, second_ad = OptimizationBase.generate_sparse_adtype(ad)
         @test first_ad.dense_ad isa AutoReverseDiff
@@ -970,7 +970,11 @@ end
         optprob = OptimizationBase.instantiate_function(
             optf, x0, ad, nothing, 0; g = true, h = true
         )
-        @test Array(optprob.hess(x0)) ≈ H1
+        expected = similar(H1)
+        for x in (x0, [0.5, 0.75], [-1.25, 2.0])
+            h!(expected, x)
+            @test Array(optprob.hess(x)) ≈ expected
+        end
     end
 
     explicit_rr = AutoSparse(
