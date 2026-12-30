@@ -75,6 +75,8 @@ function OptimizationBase.OptimizationCache(
     else
         prob.f
     end
+    # the solver may now minimize -f, but its callback should still see f (#858)
+    callback = f_base === prob.f ? callback : OptimizationBase.sense_restored_callback(callback)
 
     if f_base.adtype isa SciMLBase.NoAD && opt isa COBYLA
         throw("We evaluate the jacobian and hessian of the constraints once to automatically detect

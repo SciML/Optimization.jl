@@ -186,6 +186,27 @@ Random.seed!(1234)
                 min_population = 2
             )
         end
+
+        # apply_sense does not negate a multi-objective function, so the callback values
+        # must not be flipped either: MaxSense and MinSense runs see the same values (#858)
+        @testset "MaxSense leaves multi-objective callback values as they are" begin
+            F(x, p) = [(x[1] - 1)^2 + x[2]^2, (x[1] + 1)^2 + x[2]^2]
+            seen = Dict()
+            for sense in (OptimizationBase.MinSense, OptimizationBase.MaxSense)
+                Random.seed!(42)
+                seen[sense] = Float64[]
+                prob = OptimizationProblem(
+                    MultiObjectiveOptimizationFunction(F), [0.5, 0.5];
+                    sense, lb = [-3.0, -3.0], ub = [3.0, 3.0]
+                )
+                solve(
+                    prob, OptimizationEvolutionary.NSGA2(); maxiters = 5,
+                    callback = (state, args...) -> (push!(seen[sense], state.objective); false)
+                )
+            end
+            @test !isempty(seen[OptimizationBase.MaxSense])
+            @test seen[OptimizationBase.MaxSense] == seen[OptimizationBase.MinSense]
+        end
     end
 end
 

@@ -7,7 +7,9 @@ end
 
 function (cb::MadNLPProgressLogger)(solver::MadNLP.AbstractMadNLPSolver, mode)
     iter_count = solver.cnt.k
-    obj_value = solver.obj_val
+    # solver.obj_val is MadNLP's internal value: negated under MaxSense and scaled by
+    # nlp_scaling; unpack_obj gives the user's objective, as in the final stats (#858)
+    obj_value = MadNLP.unpack_obj(MadNLP.get_cb(solver), solver.obj_val)
     u = solver.x
 
     opt_state = OptimizationBase.OptimizationState(;

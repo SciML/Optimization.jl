@@ -109,4 +109,19 @@ if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBas
             @test SciMLBase.alg_spec(T()) == s
         end
     end
+
+    # under MaxSense PRIMA minimizes -f (apply_sense); the callback must still see f (#858)
+    @testset "Callback objective is in the user's sign ($sense)" for sense in (
+            OptimizationBase.MinSense, OptimizationBase.MaxSense,
+        )
+        f = sense === OptimizationBase.MaxSense ? (x, p) -> -rosenbrock(x, p) : rosenbrock
+        seen = []
+        callback = (state, l) -> (push!(seen, (copy(state.u), state.objective, l)); false)
+        prob = OptimizationProblem(OptimizationFunction(f, OptimizationBase.AutoForwardDiff()), x0, _p; sense)
+        sol = solve(prob, NEWUOA(); callback, maxiters = 1000)
+        @test sol.u ≈ [1.0, 1.0] atol = 1.0e-3
+        @test sol.objective ≈ f(sol.u, _p)
+        @test !isempty(seen)
+        @test all(o ≈ f(u, _p) && l == o for (u, o, l) in seen)
+    end
 end

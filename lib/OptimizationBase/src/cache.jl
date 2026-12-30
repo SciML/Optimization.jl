@@ -153,6 +153,8 @@ function OptimizationCache(
     else
         prob_f
     end
+    # the solver may now minimize -f, but its callback should still see f (#858)
+    callback = f_base === prob_f ? callback : sense_restored_callback(callback)
 
     f = OptimizationBase.instantiate_function(
         f_base, reinit_cache, f_base.adtype, num_cons;
