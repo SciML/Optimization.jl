@@ -159,14 +159,15 @@ function MOIOptimizationNLPCache(
         similar(f.cons_jac_prototype, T)
     end
 
-    H = if !isnothing(f.lag_hess_prototype) # lag hessian takes precedence
+    lagh = f.lag_h !== nothing
+    H = if lagh && !isnothing(f.lag_hess_prototype)
         similar(f.lag_hess_prototype, T)
     elseif !isnothing(f.hess_prototype)
         similar(f.hess_prototype, T)
     else
         zeros(T, n, n)
     end
-    cons_H = if f.lag_h !== nothing
+    cons_H = if lagh
         Matrix{T}[zeros(T, 0, 0) for i in 1:num_cons] # No need to allocate this up if using lag hessian
     elseif isnothing(f.cons_hess_prototype)
         Matrix{T}[zeros(T, n, n) for i in 1:num_cons]
@@ -369,7 +370,7 @@ end
 
 function MOI.hessian_lagrangian_structure(evaluator::MOIOptimizationNLPEvaluator)
     lagh = evaluator.f.lag_h !== nothing
-    if evaluator.f.lag_hess_prototype isa SparseMatrixCSC
+    if lagh && evaluator.f.lag_hess_prototype isa SparseMatrixCSC
         rows, cols, _ = findnz(evaluator.f.lag_hess_prototype)
         return Tuple{Int, Int}[(i, j) for (i, j) in zip(rows, cols) if i <= j]
     end

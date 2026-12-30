@@ -5,6 +5,7 @@ using SafeTestsets, Test, SparseArrays
 import MathOptInterface
 
 include("integer_power_tests.jl")
+include("split_hessian_tests.jl")
 
 function _test_sparse_derivatives_hs071(backend, optimizer)
     function objective(x, ::Any)
