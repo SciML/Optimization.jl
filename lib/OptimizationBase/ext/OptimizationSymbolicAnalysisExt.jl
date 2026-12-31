@@ -28,10 +28,9 @@ function OptimizationBase.symify_cache(
                     prob.u0, [variable(:x, i) for i in eachindex(prob.u0)]
                 )
             end
-            params = if prob.p isa SciMLBase.NullParameters
+            p = prob.p
+            params = if p isa SciMLBase.NullParameters
                 []
-            elseif prob.p isa MTK.MTKParameters
-                [variable(:α, i) for i in eachindex(vcat(p...))]
             else
                 ArrayInterface.restructure(p, [variable(:α, i) for i in eachindex(p)])
             end

@@ -11,5 +11,6 @@ using SafeTestsets, Test
     @safetestset "unused preparations" include("unused_preparations.jl")
     include("adtests.jl")
     include("dual_tolerant_tests.jl")
+    @safetestset "Structural analysis with parameters" include("structural_analysis_parameters.jl")
     include("cvxtest.jl")
 end
