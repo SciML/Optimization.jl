@@ -19,7 +19,6 @@ run_qa(
         stale_deps = (; ignore = [:OptimizationOptimisers]),
     ),
     ei_kwargs = (;
-        no_stale_explicit_imports = (; ignore = (:norm,)),
         all_qualified_accesses_are_public = (; ignore = (:OptimizationState, :__solve, :_check_and_convert_maxiters, :allowscallback, :allowsconsvjp, :allowsfg, :isa_dataiterator, :requiresconsvjp, :requiresgradient)),
         all_explicit_imports_are_public = (; ignore = (:OptimizationStats,)),
     ),
