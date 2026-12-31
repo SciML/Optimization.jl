@@ -338,6 +338,12 @@ end
         typeof(OptimizationBase.init(prob, Optimisers.Adam(); maxiters = 100))
 end
 
+struct AnchoredDescent <: Optimisers.AbstractRule end
+Optimisers.init(::AnchoredDescent, x) = x
+function Optimisers.apply!(::AnchoredDescent, anchor, x, dx)
+    return anchor, Optimisers.@lazy((dx + 2 * (x - anchor)) / 4)
+end
+
 @testset "In-place optimiser updates" begin
     loss(u, p) = sum(abs2, u)
     grad!(G, u, p) = (G .= 2 .* u)
@@ -361,6 +367,15 @@ end
             @test sol.u == expected
             @test sol.objective == loss(save_best ? initial : first_step, nothing)
             @test cache.u0 == initial
+        end
+    end
+
+    @testset "Custom rule parameter ownership" begin
+        prob = OptimizationProblem(optf, [1.0])
+        rule = AnchoredDescent()
+        for opt in (rule, Optimisers.OptimiserChain(rule))
+            sol = solve(prob, opt; maxiters = 3, save_best = false)
+            @test sol.u == [0.5]
         end
     end
 

@@ -92,7 +92,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
     opt = cache.opt
     θ = copy(cache.u0)
     G = copy(θ)
-    inplace_update = cache.callback === OptimizationBase.DEFAULT_CALLBACK
+    # Adam owns its state buffers. Custom rules can retain references to θ.
+    inplace_update = opt isa Adam && cache.callback === OptimizationBase.DEFAULT_CALLBACK
 
     local x, min_err, min_θ
     x = convert(eltype(real(cache.u0)), Inf)
