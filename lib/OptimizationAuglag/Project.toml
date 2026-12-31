@@ -6,7 +6,6 @@ version = "2.2.1"
 [deps]
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
-Reexport = "189a3867-3050-52da-a836-e630ba90ab69"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [extras]
@@ -32,7 +31,6 @@ LinearAlgebra = "1.10"
 MLUtils = "0.4.9"
 OptimizationBase = "5.8.0"
 OptimizationOptimisers = "0.3.23"
-Reexport = "1.2.2"
 SciMLBase = "3.57"
 Random = "1.10"
 Test = "1.10.0"
