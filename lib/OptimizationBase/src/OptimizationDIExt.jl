@@ -23,6 +23,44 @@ using OptimizationBase.FastClosures
 # away.
 @inline _prep_valid(::Type{T}, v) where {T} = typeof(v) === T
 
+# `value_and_gradient(!)` stores the objective in the state eltype, which cannot represent
+# context-derived duals. Keep it on the matching-type prepared path and evaluate the objective
+# separately on the fallback. The closures are specialized on the construction types so the
+# checks fold away on that path.
+@inline function _iip_fg_clos(
+        _prep_grad_fg, f, adtype, p, ::Type{Tx0}, ::Type{Tp0}
+    ) where {Tx0, Tp0}
+    return let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype, p = p
+        function (res, θ, p = p)
+            return if _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
+                (y, _) = value_and_gradient!(
+                    f.f, res, _prep_grad_fg, adtype, θ, Constant(p)
+                )
+                y
+            else
+                gradient!(f.f, res, adtype, θ, Constant(p))
+                f.f(θ, p)
+            end
+        end
+    end
+end
+
+@inline function _oop_fg_clos(
+        _prep_grad_fg, f, adtype, p, ::Type{Tx0}, ::Type{Tp0}
+    ) where {Tx0, Tp0}
+    return let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype, p = p
+        function (θ, p = p)
+            return if _prep_valid(Tx0, θ) && _prep_valid(Tp0, p)
+                value_and_gradient(f.f, _prep_grad_fg, adtype, θ, Constant(p))
+            else
+                y = f.f(θ, p)
+                res = gradient(f.f, adtype, θ, Constant(p))
+                (y, res)
+            end
+        end
+    end
+end
+
 # `instantiate_function` builds each derivative in a branch selected by a request flag (`g`,
 # `h`, `cons_j`, ...). With the flags as runtime values, inferring it analyses every branch,
 # including the ones a call does not request, and a DifferentiationInterface preparation that
@@ -149,21 +187,7 @@ function _instantiate_function(
         # Reuse the gradient prep when `grad` built one; they are the same DI operator.
         _prep_grad_fg = _prep_grad === nothing ?
             prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
-        if p !== SciMLBase.NullParameters() && p !== nothing
-            let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype
-                function (res, θ, p = p)
-                    (y, _) = value_and_gradient!(f.f, res, _prep_grad_fg, adtype, θ, Constant(p))
-                    return y
-                end
-            end
-        else
-            let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype, p = p
-                function (res, θ, p = p)
-                    (y, _) = value_and_gradient!(f.f, res, _prep_grad_fg, adtype, θ, Constant(p))
-                    return y
-                end
-            end
-        end
+        _iip_fg_clos(_prep_grad_fg, f, adtype, p, Tx0, Tp0)
     elseif fg == true
         (G, θ, p = p) -> f.fg(G, θ, p)
     else
@@ -633,21 +657,7 @@ function _instantiate_function(
         end
     elseif fg == true && f.fg === nothing
         _prep_grad_fg = prepare_gradient(f.f, adtype, x, Constant(p))
-        if p !== SciMLBase.NullParameters() && p !== nothing
-            let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype
-                function (θ, p = p)
-                    (y, res) = value_and_gradient(f.f, _prep_grad_fg, adtype, θ, Constant(p))
-                    return y, res
-                end
-            end
-        else
-            let _prep_grad_fg = _prep_grad_fg, f = f, adtype = adtype, p = p
-                function (θ, p = p)
-                    (y, res) = value_and_gradient(f.f, _prep_grad_fg, adtype, θ, Constant(p))
-                    return y, res
-                end
-            end
-        end
+        _oop_fg_clos(_prep_grad_fg, f, adtype, p, Tx0, Tp0)
     elseif fg == true
         (θ, p = p) -> f.fg(θ, p)
     else
