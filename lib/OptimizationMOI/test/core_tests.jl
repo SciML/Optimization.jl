@@ -5,6 +5,7 @@ using SafeTestsets, Test, SparseArrays
 import MathOptInterface
 
 include("integer_power_tests.jl")
+include("split_hessian_tests.jl")
 
 function _test_sparse_derivatives_hs071(backend, optimizer)
     function objective(x, ::Any)
@@ -471,6 +472,17 @@ end
         ]
         res .= lH[[1, 3, 4]]
     end
+    # A packed Lagrangian Hessian needs no per-constraint workspaces, even
+    # without a sparsity prototype.
+    dense = OptimizationFunction(rosenbrock, AutoForwardDiff(); cons, lag_h = lagh)
+    dense_prob = OptimizationProblem(dense, x0, _p, lcons = [1.0, 0.5], ucons = [1.0, 0.5])
+    evaluator = init(dense_prob, Ipopt.Optimizer()).evaluator
+    @test isnothing(evaluator.f.lag_hess_prototype)
+    @test all(isempty, evaluator.cons_H)
+    h = zeros(3)
+    MathOptInterface.eval_hessian_lagrangian(evaluator, h, x0, 1.0, [2.0, 3.0])
+    @test h == [6.0, 3.0, 6.0]
+
     lag_hess_prototype = sparse([1 1; 0 1])
 
     optprob = OptimizationFunction(
@@ -479,6 +491,27 @@ end
     )
     prob = OptimizationProblem(optprob, x0, _p, lcons = [1.0, 0.5], ucons = [1.0, 0.5])
     sol = solve(prob, Ipopt.Optimizer())
+end
+
+@testset "Unconstrained sparse Lagrangian prototype" begin
+    objective(x, p) = sum(abs2, x)
+    function hess(H, x, p)
+        for i in eachindex(x)
+            H[i, i] = 2
+        end
+        return nothing
+    end
+    x = ones(4)
+    lag_hess_prototype = spdiagm(ones(length(x)))
+    f = OptimizationFunction(objective, AutoForwardDiff(); hess, lag_hess_prototype)
+    evaluator = init(OptimizationProblem(f, x), Ipopt.Optimizer()).evaluator
+    structure = MathOptInterface.hessian_lagrangian_structure(evaluator)
+    @test structure == [(i, i) for i in eachindex(x)]
+
+    σ = 3.0
+    values = fill(NaN, length(structure))
+    MathOptInterface.eval_hessian_lagrangian(evaluator, values, x, σ, Float64[])
+    @test sparse(first.(structure), last.(structure), values) == spdiagm(fill(2σ, length(x)))
 end
 
 struct MockOptimizer <: MathOptInterface.AbstractOptimizer end
