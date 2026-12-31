@@ -2,7 +2,6 @@ module OptimizationSymbolicAnalysisExt
 
 using OptimizationBase, SciMLBase, SymbolicAnalysis, SymbolicAnalysis.Symbolics,
     OptimizationBase.ArrayInterface
-using SymbolicAnalysis: AnalysisResult
 import SymbolicAnalysis.Symbolics: variable, Equation, Inequality, unwrap, @variables
 
 function OptimizationBase.symify_cache(
