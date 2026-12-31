@@ -493,6 +493,27 @@ end
     sol = solve(prob, Ipopt.Optimizer())
 end
 
+@testset "Unconstrained sparse Lagrangian prototype" begin
+    objective(x, p) = sum(abs2, x)
+    function hess(H, x, p)
+        for i in eachindex(x)
+            H[i, i] = 2
+        end
+        return nothing
+    end
+    x = ones(4)
+    lag_hess_prototype = spdiagm(ones(length(x)))
+    f = OptimizationFunction(objective, AutoForwardDiff(); hess, lag_hess_prototype)
+    evaluator = init(OptimizationProblem(f, x), Ipopt.Optimizer()).evaluator
+    structure = MathOptInterface.hessian_lagrangian_structure(evaluator)
+    @test structure == [(i, i) for i in eachindex(x)]
+
+    σ = 3.0
+    values = fill(NaN, length(structure))
+    MathOptInterface.eval_hessian_lagrangian(evaluator, values, x, σ, Float64[])
+    @test sparse(first.(structure), last.(structure), values) == spdiagm(fill(2σ, length(x)))
+end
+
 struct MockOptimizer <: MathOptInterface.AbstractOptimizer end
 # Its type name contains a listed solver name, its `SolverName` is an unlisted one.
 struct IpoptNamedOptimizer <: MathOptInterface.AbstractOptimizer end

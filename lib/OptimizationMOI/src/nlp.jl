@@ -160,7 +160,7 @@ function MOIOptimizationNLPCache(
     end
 
     lagh = f.lag_h !== nothing
-    H = if lagh && !isnothing(f.lag_hess_prototype)
+    H = if (lagh || num_cons == 0) && !isnothing(f.lag_hess_prototype)
         similar(f.lag_hess_prototype, T)
     elseif !isnothing(f.hess_prototype)
         similar(f.hess_prototype, T)
