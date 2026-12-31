@@ -74,6 +74,14 @@ sol = solve(prob, opt)
 sol = solve(prob, Ipopt.Optimizer(); option_name = option_value, ...)
 ```
 
+MathOptInterface evaluates the problem on flat vectors. For vector types whose structure
+`ArrayInterface.restructure` can restore, such as `ComponentVector`, AD-generated derivatives
+receive the restored structure of `u0`. The objective and constraints each receive that
+structure when used by a generated derivative in the evaluator. A generated Lagrangian
+Hessian uses both. Value callbacks with all relevant derivatives supplied receive the
+flat vector, as do user-supplied derivatives, analytic problems (`NoAD`), and matrix-valued
+`u0`. `OptimizationState.u` in a `callback` is always the flat vector.
+
 ## Optimizers
 
 #### Ipopt.jl (MathOptInterface)
