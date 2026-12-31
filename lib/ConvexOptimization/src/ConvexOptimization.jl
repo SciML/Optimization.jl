@@ -657,11 +657,9 @@ _isnum(e) = Symbolics.value(e) isa Number
 _floatmat(A) = Float64[_tofloat(A[i, j]) for i in axes(A, 1), j in axes(A, 2)]
 _floatvec(b) = Float64[_tofloat(e) for e in b]
 
-# `linear_expansion` is greedy: it reports `islin = true` for `x[1]*x[2]` with the
-# coefficient `x[2]`, and for `ifelse(x[1] > 0, …)` it hides the variable in the
-# constant. So `islin` alone proves nothing; an extracted coefficient *or constant*
-# that still mentions an optimization variable is the real non-affine case. This
-# check is what replaces `analyze` as the convexity gate on the parametric path.
+# Some versions of `linear_expansion` report `islin = true` for `x[1]*x[2]`
+# with coefficient `x[2]`, or leave a decision variable in the constant term.
+# Check both extracted terms even when the expansion reports success.
 function _check_no_optvars(es, paramset, tauset, what)
     for e in es, v in Symbolics.get_variables(e)
         unwrap(v) in paramset && continue
@@ -711,9 +709,9 @@ function _theta_affine(es, params, what)
 end
 
 # One cone block: affine in `z` with a θ-free matrix and a θ-affine constant.
-function _dpp_block(rows, cols, params, paramset, tauset, what, nonaffine_msg)
+function _dpp_block(rows, cols, params, paramset, tauset, what)
     A, b, islin = linear_expansion(collect(rows), cols)
-    islin || error(nonaffine_msg)                     # `A` has #undef entries if false
+    islin || error(lazy"$what is not affine in the optimization variables.")
     _check_no_optvars(A, paramset, tauset, what)
     _check_no_optvars(b, paramset, tauset, what)
     all(_isnum, A) || error(
@@ -744,8 +742,7 @@ function _dpp_extract(prob::ConvexOptimizationProblem, tr)
         dirs = [at.dir for at in tr.atoms]
         for (k, (con, gvals)) in enumerate(zip(prob.constraints, tr.consl))
             A, b0, Bp = _dpp_block(
-                gvals, allcols, params, paramset, tauset, "Constraint $k ($(con.set))",
-                "Constraint $(con.set) is not affine in the variables."
+                gvals, allcols, params, paramset, tauset, "Constraint $k ($(con.set))"
             )
             _check_constraint_signs(A, con.set, n, dirs, k)
             push!(conA, A); push!(conb0, b0); push!(conB, Bp)
@@ -757,18 +754,13 @@ function _dpp_extract(prob::ConvexOptimizationProblem, tr)
     for (j, at) in enumerate(tr.atoms)
         A, b0, Bp = _dpp_block(
             at.rows, allcols, params, paramset, tauset,
-            "The argument of atom $j ($(at.set))",
-            "The argument of an atom must be affine in the optimization " *
-                "variables."
+            "The argument of atom $j ($(at.set))"
         )
         push!(atomA, A); push!(atomb0, b0); push!(atomB, Bp)
     end
 
     Ao, bo, olin = linear_expansion(_asvec(tr.objl), allcols)
-    olin || error(
-        "This backend requires an objective that is affine in the optimization " *
-            "variables and in the epigraph variables of its lowered atoms."
-    )
+    olin || error(lazy"The objective is not affine in the optimization variables after atom lowering.")
     _check_no_optvars(Ao, paramset, tauset, "The objective")
     _check_no_optvars(bo, paramset, tauset, "The objective")
     # A parameter may multiply a decision variable in the linear objective,
