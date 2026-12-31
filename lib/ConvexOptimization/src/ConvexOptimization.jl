@@ -586,8 +586,17 @@ _cone_curvature(::MOI.AbstractVectorSet) = ((SymbolicAnalysis.Affine,), "affine"
 function _certify_constraints(prob, tr)
     tr.consvals === nothing && return nothing
     res = []
-    for (k, (con, gvals)) in enumerate(zip(prob.constraints, tr.consvals))
-        cres = analyze.(unwrap.(gvals))
+    for (k, (con, gvals, lowered)) in enumerate(zip(prob.constraints, tr.consvals, tr.consl))
+        cres = map(gvals, lowered) do g, row
+            if row in tr.logdet_hypographs
+                # The cone enforces positive definiteness, where logdet is
+                # concave. DPP extraction still checks affinity of its rows.
+                return SymbolicAnalysis.AnalysisResult(
+                    SymbolicAnalysis.Concave, SymbolicAnalysis.AnySign, nothing
+                )
+            end
+            return analyze(unwrap(g))
+        end
         allowed, desc = _cone_curvature(con.set)
         all(r -> r.curvature in allowed, cres) || error(
             "Constraint $k in $(con.set) requires $desc components; got " *
@@ -991,15 +1000,18 @@ function _trace_problem(prob)
     end
     taus = Symbolics.Num[]
     atoms = AtomCone[]
+    logdet_hypographs = Set{Symbolics.Num}()
     objl, nested = _epigraph_lower!(obj, optset, taus, atoms)
     consl = consvals === nothing ? nothing : [
-            _lower_constraint_components(gvals, prob.constraints[k].set, optset, taus, atoms)
+            _lower_constraint_components(
+                gvals, prob.constraints[k].set, optset, taus, atoms, logdet_hypographs
+            )
             for (k, gvals) in enumerate(consvals)
         ]
     nested |= any(_has_nested_constraint, consvals === nothing ? [] : consvals)
     return (;
         vars, cols, params, pdatavars, pdataexprs, pdatafns, obj,
-        objl, taus, atoms, nested, consvals, consl,
+        objl, taus, atoms, nested, consvals, consl, logdet_hypographs,
         allcols = vcat(cols, taus),
     )
 end
@@ -1678,10 +1690,19 @@ end
 
 # Only `<=`/`>=` components are atom-lowered; every other cone keeps its raw
 # components, so a nonlinear row fails the usual affine check.
-function _lower_constraint_components(gvals, set, optset, taus, atoms)
+function _lower_constraint_components(gvals, set, optset, taus, atoms, logdet_hypographs)
     set isa MOI.Nonpositives || set isa MOI.Nonnegatives ||
         return Symbolics.wrap.(gvals)
-    return map(gi -> Symbolics.wrap(first(_epigraph_lower!(gi, optset, taus, atoms))), gvals)
+    return map(gvals) do gi
+        natoms = length(atoms)
+        lowered, nested = _epigraph_lower!(gi, optset, taus, atoms)
+        row = Symbolics.wrap(lowered)
+        if set isa MOI.Nonnegatives && !nested && length(atoms) == natoms + 1 &&
+                last(atoms).set isa MOI.LogDetConeTriangle && isequal(row, last(taus))
+            push!(logdet_hypographs, row)
+        end
+        return row
+    end
 end
 
 # A lowered row `g(u, τ) <= 0` recovers `g(u, a(u)) <= 0` only when each τ is
