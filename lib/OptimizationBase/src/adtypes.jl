@@ -241,26 +241,16 @@ function generate_adtype(adtype)
 end
 
 function spadtype_to_spsoadtype(adtype)
-    if !(
-            adtype.dense_ad isa SciMLBase.NoAD ||
-                adtype.dense_ad isa DifferentiationInterface.SecondOrder ||
-                adtype.dense_ad isa AutoZygote
-        )
-        soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(adtype.dense_ad, adtype.dense_ad);
-            adtype.sparsity_detector,
-            adtype.coloring_algorithm
-        )
-    elseif adtype.dense_ad isa AutoZygote
-        soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(AutoForwardDiff(), adtype.dense_ad);
-            adtype.sparsity_detector,
-            adtype.coloring_algorithm
-        )
-    else
-        soadtype = adtype
+    dense_ad = adtype.dense_ad
+    if dense_ad isa Union{SciMLBase.NoAD, DifferentiationInterface.SecondOrder}
+        return adtype
     end
-    return soadtype
+    outer = dense_ad isa Union{AutoZygote, AutoReverseDiff} ? AutoForwardDiff() : dense_ad
+    return AutoSparse(
+        DifferentiationInterface.SecondOrder(outer, dense_ad);
+        adtype.sparsity_detector,
+        adtype.coloring_algorithm
+    )
 end
 
 function filled_spad(adtype)
