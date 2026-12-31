@@ -93,6 +93,7 @@ function _instantiate_function(
         f::OptimizationFunction{true}, x, adtype::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
     ) where {flags}
     (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
+    fd_adtype = adtype isa ADTypes.AutoFiniteDiff ? adtype : nothing
     adtype, soadtype = generate_adtype(adtype)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
@@ -173,13 +174,18 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures with proper type stability
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    fd_fgh = fd_adtype !== nothing && fgh == true && f.fgh === nothing && f.grad === nothing &&
+        f.hess === nothing
+    _prep_hess = if fd_adtype === nothing &&
+            ((h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing))
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
 
-    hess = if h == true && f.hess === nothing
+    hess = if h == true && f.hess === nothing && fd_adtype !== nothing
+        (res, θ, p = p) -> _fd_hessian!(res, f.f, fd_adtype, θ, p)
+    elseif h == true && f.hess === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, soadtype = soadtype
                 (res, θ, p = p) -> hessian!(f.f, res, _prep_hess, soadtype, θ, Constant(p))
@@ -195,7 +201,17 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if fd_fgh
+        _prep_grad_fgh = _prep_grad === nothing ?
+            prepare_gradient(f.f, adtype, x, Constant(p)) : _prep_grad
+        function (G, H, θ, p = p)
+            y, _ = _prep_valid(Tx0, θ) && _prep_valid(Tp0, p) ?
+                value_and_gradient!(f.f, G, _prep_grad_fgh, fd_adtype, θ, Constant(p)) :
+                value_and_gradient!(f.f, G, fd_adtype, θ, Constant(p))
+            _fd_hessian!(H, f.f, fd_adtype, θ, p, y)
+            return y
+        end
+    elseif fgh == true && f.fgh === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, soadtype = soadtype
                 function (G, H, θ, p = p)
@@ -576,6 +592,7 @@ function _instantiate_function(
         f::OptimizationFunction{false}, x, adtype::ADTypes.AbstractADType, p, num_cons, ::Val{flags}
     ) where {flags}
     (; g, h, hv, fg, fgh, cons_j, cons_vjp, cons_jvp, cons_h, lag_h) = flags
+    fd_adtype = adtype isa ADTypes.AutoFiniteDiff ? adtype : nothing
     adtype, soadtype = generate_adtype(adtype)
 
     # Construction types the DI preps are built at; `_prep_valid` gates the prepared fast path
@@ -641,13 +658,18 @@ function _instantiate_function(
     hess_colors = f.hess_colorvec
 
     # Create hessian closures
-    _prep_hess = if (h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing)
+    fd_fgh = fd_adtype !== nothing && fgh == true && f.fgh === nothing && f.grad === nothing &&
+        f.hess === nothing
+    _prep_hess = if fd_adtype === nothing &&
+            ((h == true && f.hess === nothing) || (fgh == true && f.fgh === nothing))
         prepare_hessian(f.f, soadtype, x, Constant(p))
     else
         nothing
     end
 
-    hess = if h == true && f.hess === nothing
+    hess = if h == true && f.hess === nothing && fd_adtype !== nothing
+        (θ, p = p) -> _fd_hessian(f.f, fd_adtype, θ, p)
+    elseif h == true && f.hess === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, soadtype = soadtype
                 (θ, p = p) -> hessian(f.f, _prep_hess, soadtype, θ, Constant(p))
@@ -663,7 +685,15 @@ function _instantiate_function(
         nothing
     end
 
-    fgh! = if fgh == true && f.fgh === nothing
+    fgh! = if fd_fgh
+        _prep_grad_fgh = prepare_gradient(f.f, adtype, x, Constant(p))
+        function (θ, p = p)
+            y, G = _prep_valid(Tx0, θ) && _prep_valid(Tp0, p) ?
+                value_and_gradient(f.f, _prep_grad_fgh, fd_adtype, θ, Constant(p)) :
+                value_and_gradient(f.f, fd_adtype, θ, Constant(p))
+            return y, G, _fd_hessian(f.f, fd_adtype, θ, p, y)
+        end
+    elseif fgh == true && f.fgh === nothing
         if p !== SciMLBase.NullParameters() && p !== nothing
             let _prep_hess = _prep_hess, f = f, adtype = adtype
                 function (θ, p = p)
