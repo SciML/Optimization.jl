@@ -4,17 +4,12 @@ using OptimizationBase, SparseArrays
 using OptimizationBase.FastClosures
 import OptimizationBase.ArrayInterface
 import SciMLBase: OptimizationFunction
-import OptimizationBase.LinearAlgebra: I, dot
+import OptimizationBase.LinearAlgebra: dot
 import DifferentiationInterface
 import DifferentiationInterface: prepare_gradient, prepare_hessian, prepare_hvp,
-    prepare_pullback, prepare_pushforward, pullback!,
-    pushforward!,
-    pullback, pushforward,
-    prepare_jacobian, value_and_gradient!, value_and_gradient,
-    value_derivative_and_second_derivative!,
-    value_derivative_and_second_derivative,
-    gradient!, hessian!, hvp!, jacobian!, gradient, hessian,
-    hvp, jacobian, Constant
+    prepare_pullback, prepare_pushforward, pullback!, pushforward!,
+    prepare_jacobian, value_and_gradient!, value_derivative_and_second_derivative!,
+    gradient!, hessian!, hvp!, jacobian!, hessian, Constant
 using ADTypes, SciMLBase
 import Zygote, Zygote.ForwardDiff
 
