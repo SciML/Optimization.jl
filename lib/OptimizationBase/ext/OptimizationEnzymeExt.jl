@@ -23,20 +23,30 @@ const DuplicatedObjective = Union{
     Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed,
 }
 
-annotate_objective(::Val, f, p) = (Const(f), Const(p))
-function annotate_objective(::Val{A}, f::F, p::P) where {A <: DuplicatedObjective, F, P}
+parameter_shadow(::Val, seen, p) = Enzyme.make_zero(typeof(p), seen, p)
+function parameter_shadow(::Val{true}, seen, p::Array{T}) where {T}
+    isbitstype(T) || return Enzyme.make_zero(typeof(p), seen, p)
+    # At runtime, a shadow equal to its primal marks the array as inactive.
+    return get!(seen, p, p)::typeof(p)
+end
+function parameter_shadow(runtime::Val{true}, seen, p::Union{Tuple, NamedTuple})
+    return map(value -> parameter_shadow(runtime, seen, value), p)
+end
+
+annotate_objective(::Val, mode, f, p) = (Const(f), Const(p))
+function annotate_objective(::Val{A}, mode, f::F, p::P) where {A <: DuplicatedObjective, F, P}
     # Use the same identity map for every argument that can share writable storage.
     seen = IdDict()
     df = Enzyme.make_zero(F, seen, f)
     df === f && return Const(f), Const(p)
     # Bits parameters cannot share mutable storage. Both derivatives use one lane.
     isbitstype(P) && return Duplicated(f, df), Const(p)
-    dp = Enzyme.make_zero(P, seen, p)
+    dp = parameter_shadow(Val(Enzyme.runtime_activity(mode)), seen, p)
     return Duplicated(f, df), dp === p ? Const(p) : Duplicated(p, dp)
 end
 
 function objective_autodiff(mode, θ, bθ, f, p, annot)
-    af, ap = annotate_objective(annot, f, p)
+    af, ap = annotate_objective(annot, mode, f, p)
     return Enzyme.autodiff(mode, Const(firstapply), Active, af, Duplicated(θ, bθ), ap)
 end
 
@@ -44,7 +54,7 @@ workspace_annotation(annot) = annot
 workspace_annotation(::Val{Nothing}) = Val(Duplicated)
 
 function objective_autodiff(mode, θ, bθ, f::EnzymeWorkspace, p, annot)
-    aw, ap = annotate_objective(workspace_annotation(annot), f.workspace, p)
+    aw, ap = annotate_objective(workspace_annotation(annot), mode, f.workspace, p)
     return Enzyme.autodiff(
         mode, Const(firstapply), Active, Const(f.f), Duplicated(θ, bθ), ap, aw
     )

@@ -240,6 +240,28 @@ end
         @test fetch.(tasks) == ((9.25, [1.0, -6.0]), (11.25, [-3.0, -6.0]))
     end
 
+    @testset "Read-only parameters, nested=$nested" for nested in (false, true)
+        ad = AutoEnzyme(; function_annotation = Duplicated)
+        weight = [2.0]
+        objective = if nested
+            (x, p) -> abs2(weight[1] * x[1] - p.data[1][end]) + abs2(x[2])
+        else
+            (x, p) -> abs2(weight[1] * x[1] - p[end]) + abs2(x[2])
+        end
+        f = OptimizationFunction{true}(objective, ad)
+        grad = similar(x)
+        for n in (512, 4_194_304)
+            table = fill(1.5, n)
+            p = nested ? (; data = (table,)) : table
+            fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+            @test fi.fg(grad, x, p) == 15.25
+            @test grad == [10.0, -6.0]
+            fi.grad(grad, x, p)
+            @test grad == [10.0, -6.0]
+            @test sampled_fg_bytes(fi.fg, grad, x, p) <= 8192
+        end
+    end
+
     @testset "Concrete batch annotation: $annotation, $spec" for annotation in (
                 BatchDuplicated{WeightedObjective, 2}, BatchDuplicatedNoNeed{WeightedObjective, 2},
             ), spec in (FullSpecialize, AutoDespecialize)
