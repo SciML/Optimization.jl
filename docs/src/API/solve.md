@@ -11,4 +11,5 @@ OptimizationBase.OptimizerMissingError
 OptimizationBase.OptimizationVerbosity
 OptimizationBase.init(::SciMLBase.OptimizationProblem, ::Any)
 OptimizationBase.solve!(::SciMLBase.AbstractOptimizationCache)
+OptimizationBase.state_trajectory
 ```

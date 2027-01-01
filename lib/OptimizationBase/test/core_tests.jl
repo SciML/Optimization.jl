@@ -9,5 +9,6 @@ using SafeTestsets, Test
     include("solve_internals_test.jl")
     include("cons_bounds_safety_test.jl")
     include("lazy_cons_expr_test.jl")
+    @safetestset "state saving" include("state_saving_test.jl")
     @safetestset "despecialize" include("despecialize_tests.jl")
 end
