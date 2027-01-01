@@ -64,6 +64,27 @@ import SciMLBase
         @test m(PRIMA.MEMORY_ALLOCATION_FAILS) == SciMLBase.ReturnCode.Failure
     end
 
+    @testset "COBYLA nonlinear upper bounds" begin
+        constraints(x) = [x[1]^2 + x[2]^2, x[1] * x[2]]
+        cons!(res, x, p) = (res .= constraints(x))
+        initial = [0.5, 0.5]
+        lb = [0.0, 0.0]
+        ub = [1.0, 1.0]
+        ucons = [0.8, 2.0]
+        f = OptimizationFunction(rosenbrock, AutoForwardDiff(); cons = cons!)
+        problem = OptimizationProblem(
+            f, initial, _p; lb, ub, lcons = [-Inf, -Inf], ucons
+        )
+        native, info = PRIMA.cobyla(
+            x -> rosenbrock(x, _p), initial; xl = lb, xu = ub,
+            nonlinear_ineq = x -> constraints(x) .- ucons
+        )
+        wrapped = OptimizationBase.solve(problem, COBYLA())
+        @test wrapped.retcode == SciMLBase.ReturnCode.Success
+        @test wrapped.u ≈ native
+        @test wrapped.objective ≈ info.fx
+    end
+
     function prima_con_2c(res, x, p)
         res .= [x[1] + x[2], x[2] * sin(x[1]) - x[1]]
     end
