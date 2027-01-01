@@ -19,18 +19,17 @@ using ChainRulesCore
     end
 end
 
+const DuplicatedObjective = Union{
+    Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed,
+}
+
 annotate_objective(::Val, f) = Const(f)
-function annotate_objective(
-        ::Val{A}, f
-    ) where {A <: Union{Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed}}
+function annotate_objective(::Val{A}, f) where {A <: DuplicatedObjective}
     # Reverse mode accumulates adjoints in the shadow. Recreate it from the current
     # objective so values and storage from earlier calls cannot affect this derivative.
     shadow = Enzyme.make_zero(f)
-    shadow === f && return Const(f)
-    if A <: Union{BatchDuplicated, BatchDuplicatedNoNeed}
-        return A(f, (shadow,))
-    end
-    return A(f, shadow)
+    # Both derivatives have a single lane, including when A specifies a batch width.
+    return shadow === f ? Const(f) : Duplicated(f, shadow)
 end
 
 function inner_grad(mode::Mode, θ, bθ, f, p, annot = Val(Nothing)) where {Mode}
@@ -299,13 +298,18 @@ function OptimizationBase.instantiate_function(
     func_annot = function_annotation(adtype)
     # A `Val` avoids a type-valued closure field during nested differentiation.
     annot = Val(func_annot)
+    objective_rmode = if adtype.mode isa Nothing && func_annot <: DuplicatedObjective
+        Enzyme.set_runtime_activity(rmode)
+    else
+        rmode
+    end
 
     if g == true && f.grad === nothing
         function grad(res, θ, p = p)
             Enzyme.make_zero!(res)
             # Function barrier so that we don't capture f.f and Enzyme compiles against the underlying objective
             return inner_grad(
-                rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+                objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
             )
         end
     elseif g == true
@@ -322,7 +326,7 @@ function OptimizationBase.instantiate_function(
         function fg!(res, θ, p = p)
             Enzyme.make_zero!(res)
             y = grad_with_primal!(
-                rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+                objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
             )
             # The value comes back from a dynamic call when `f` is despecialized
             return OptimizationBase.despecializes(f) ? _despecialized_value(y, θ) : y

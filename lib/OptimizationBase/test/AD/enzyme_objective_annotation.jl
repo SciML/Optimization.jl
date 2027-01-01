@@ -1,5 +1,18 @@
 using ChainRulesCore, Enzyme, OptimizationBase, Test
-using SciMLBase: AutoDespecialize, FullSpecialize
+using OptimizationLBFGSB: LBFGSB
+using SciMLBase: AutoDespecialize, FullSpecialize, solve
+
+struct WeightedObjective
+    weights::Vector{Float64}
+end
+(f::WeightedObjective)(x, p) = sum(f.weights .* abs2.(x))
+
+function aliased_workspace(input, output)
+    return function (x, p)
+        input .= p .* x
+        return sum(abs2, output)
+    end
+end
 
 @testset "Enzyme objective annotation" begin
     @test Base.get_extension(OptimizationBase, :OptimizationEnzymeExt) !== nothing
@@ -47,6 +60,65 @@ using SciMLBase: AutoDespecialize, FullSpecialize
         @test fi.fg(grad, x, -1.0) == 52.0
         @test grad == zeros(2)
         @test state[].buffer == [4.0, -6.0]
+    end
+
+    @testset "Aliased objective workspace" begin
+        x32 = Float32[2, -3]
+        workspace = zeros(Float32, 2)
+        f = OptimizationFunction{true}(aliased_workspace(workspace, workspace), backend)
+        fi = OptimizationBase.instantiate_function(f, x32, backend, 2.0f0; g = true, fg = true)
+        grad = zeros(Float32, 2)
+        for p in (2.0f0, -3.0f0)
+            fi.grad(grad, x32, p)
+            @test grad == 2p^2 .* x32
+            @test workspace == p .* x32
+            @test fi.fg(grad, x32, p) == 13 * p^2
+            @test grad == 2p^2 .* x32
+            @test workspace == p .* x32
+            @test x32 == Float32[2, -3]
+        end
+    end
+
+    @testset "Read-only targets, $spec" for spec in (FullSpecialize, AutoDespecialize)
+        captured_target = [7.0, -2.0]
+        reads = Ref(0)
+        function objective(x, p)
+            reads[] += 1
+            target = p.captured ? captured_target : p.target
+            return sum(abs2, x .- target)
+        end
+        of = OptimizationFunction{true, spec}(objective, backend)
+        for captured in (false, true)
+            p = (; captured, target = [-2.0, 1.0])
+            target = captured ? captured_target : p.target
+            f, params = OptimizationBase.despecialize(of, p)
+            fi = OptimizationBase.instantiate_function(f, x, backend, params; g = true, fg = true)
+            grad = zeros(2)
+            reads[] = 0
+            @test fi.fg(grad, x) == sum(abs2, x .- target)
+            @test grad == 2 .* (x .- target)
+            @test reads[] == 1
+            fi.grad(grad, x)
+            @test grad == 2 .* (x .- target)
+            @test reads[] == 2
+            sol = solve(OptimizationProblem(of, copy(x), p), LBFGSB(); maxiters = 20)
+            @test sol.u ≈ target
+            @test abs(sol.objective) < 1.0e-16
+        end
+    end
+
+    @testset "Concrete batch annotation: $annotation, $spec" for annotation in (
+                BatchDuplicated{WeightedObjective, 2}, BatchDuplicatedNoNeed{WeightedObjective, 2},
+            ), spec in (FullSpecialize, AutoDespecialize)
+        ad = AutoEnzyme(; function_annotation = annotation)
+        of = OptimizationFunction{true, spec}(WeightedObjective([2.0, 3.0]), ad)
+        f, p = OptimizationBase.despecialize(of, nothing)
+        fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+        grad = zeros(2)
+        fi.grad(grad, x)
+        @test grad == [8.0, -18.0]
+        @test fi.fg(grad, x) == 35.0
+        @test grad == [8.0, -18.0]
     end
 
     @testset "Stateless objective" begin
