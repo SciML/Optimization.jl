@@ -211,6 +211,43 @@ function SciMLBase.__init(
     )
 end
 
+# Under `MaxSense` Optim minimizes the negated objective, so its state holds the negated
+# value, gradient and Hessian. Callbacks receive them in the sign of the user's objective,
+# as other solver wrappers do (#858).
+_user_sign(cache, x) = cache.sense === OptimizationBase.MaxSense ? -x : x
+_user_sign(cache, ::Nothing) = nothing
+
+function _callback_state(cache, optim_state, iter, θ)
+    loss_val = _user_sign(cache, SciMLBase.value(optim_state.f_x))
+    opt_state = OptimizationBase.OptimizationState(;
+        iter,
+        u = θ,
+        cache.p,
+        objective = loss_val,
+        grad = hasproperty(optim_state, :g_x) ? _user_sign(cache, optim_state.g_x) : nothing,
+        hess = hasproperty(optim_state, :H_x) ? _user_sign(cache, optim_state.H_x) : nothing,
+        original = optim_state
+    )
+    return opt_state, loss_val
+end
+
+# `Fminbox` hands its inner optimizer the objective plus a log barrier, so `f_x` and `g_x`
+# are not the user's values under either sense. Evaluate the objective at `θ` instead.
+function _fminbox_callback_state(cache, optim_state, iter, θ)
+    loss_val = first(cache.f.f(θ, cache.p))
+    grad = if hasproperty(optim_state, :g_x)
+        G = similar(optim_state.g_x)
+        cache.f.grad(G, θ)
+        G
+    else
+        nothing
+    end
+    opt_state = OptimizationBase.OptimizationState(;
+        iter, u = θ, cache.p, objective = loss_val, grad, original = optim_state
+    )
+    return opt_state, loss_val
+end
+
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.AbstractOptimizer}
     local x, cur, state
     !(cache.opt isa Optim.ZerothOrderOptimizer) && cache.f.grad === nothing &&
@@ -220,16 +257,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
     function _cb(optim_state)
         iter_counter[] += 1
         θ = cache.opt isa Optim.NelderMead ? optim_state.x_centroid : optim_state.x
-        loss_val = SciMLBase.value(optim_state.f_x)
-        opt_state = OptimizationBase.OptimizationState(;
-            iter = iter_counter[],
-            u = θ,
-            cache.p,
-            objective = loss_val,
-            grad = hasproperty(optim_state, :g_x) ? optim_state.g_x : nothing,
-            hess = hasproperty(optim_state, :H_x) ? optim_state.H_x : nothing,
-            original = optim_state
-        )
+        opt_state, loss_val = _callback_state(cache, optim_state, iter_counter[], θ)
         cb_call = cache.callback(opt_state, loss_val)
         if !(cb_call isa Bool)
             error("The callback should return a boolean `halt` for whether to stop the optimization process.")
@@ -340,17 +368,14 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     inner_opt = cache.opt isa Optim.SAMIN ? cache.opt : cache.opt.method
     function _cb(optim_state)
         iter_counter[] += 1
+        # the default callback ignores its arguments: skip the extra evaluations
+        cache.callback === OptimizationBase.DEFAULT_CALLBACK && return false
         θ = inner_opt isa Optim.NelderMead ? optim_state.x_centroid : optim_state.x
-        loss_val = SciMLBase.value(optim_state.f_x)
-        opt_state = OptimizationBase.OptimizationState(;
-            iter = iter_counter[],
-            u = θ,
-            cache.p,
-            objective = loss_val,
-            grad = hasproperty(optim_state, :g_x) ? optim_state.g_x : nothing,
-            hess = hasproperty(optim_state, :H_x) ? optim_state.H_x : nothing,
-            original = optim_state
-        )
+        opt_state, loss_val = if cache.opt isa Optim.Fminbox
+            _fminbox_callback_state(cache, optim_state, iter_counter[], θ)
+        else
+            _callback_state(cache, optim_state, iter_counter[], θ)
+        end
         cb_call = cache.callback(opt_state, loss_val)
         if !(cb_call isa Bool)
             error("The callback should return a boolean `halt` for whether to stop the optimization process.")
@@ -428,16 +453,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
     iter_counter = Ref(0)
     function _cb(optim_state)
         iter_counter[] += 1
-        loss_val = SciMLBase.value(optim_state.f_x)
-        opt_state = OptimizationBase.OptimizationState(;
-            iter = iter_counter[],
-            u = optim_state.x,
-            cache.p,
-            objective = loss_val,
-            grad = hasproperty(optim_state, :g_x) ? optim_state.g_x : nothing,
-            hess = hasproperty(optim_state, :H_x) ? optim_state.H_x : nothing,
-            original = optim_state
-        )
+        opt_state, loss_val = _callback_state(cache, optim_state, iter_counter[], optim_state.x)
         cb_call = cache.callback(opt_state, loss_val)
         if !(cb_call isa Bool)
             error("The callback should return a boolean `halt` for whether to stop the optimization process.")
