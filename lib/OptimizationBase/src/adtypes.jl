@@ -19,6 +19,31 @@ is not defined via Enzyme.
 AutoEnzyme
 
 """
+    EnzymeWorkspace(f, workspace)
+
+Declare writable objective storage for the generated in-place `AutoEnzyme`
+gradient and combined value/gradient. The resulting objective calls
+`f(x, p, workspace)`. Keep read-only captured data in `f`, and put arrays that
+can store values depending on `x` in `workspace`. Use `nothing` for an empty
+workspace.
+
+The workspace and `p` share a freshly zeroed shadow when they share storage.
+All access to writable storage must go through these two arguments. If an
+objective selects between a read-only capture and writable storage at runtime,
+use the default mode or enable Enzyme's runtime activity explicitly.
+
+An explicit `function_annotation = Enzyme.Const` treats the whole objective
+as constant. Constraints, out-of-place derivatives and second-order derivatives
+use their usual annotations.
+"""
+struct EnzymeWorkspace{F, W}
+    f::F
+    workspace::W
+end
+
+(objective::EnzymeWorkspace)(x, p) = objective.f(x, p, objective.workspace)
+
+"""
     AutoFiniteDiff{T1, T2, T3} <: AbstractADType
 
 An AbstractADType choice for use in OptimizationFunction for automatically
