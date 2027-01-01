@@ -19,12 +19,26 @@ using ChainRulesCore
     end
 end
 
-function inner_grad(mode::Mode, θ, bθ, f, p) where {Mode}
+annotate_objective(::Val, f) = Const(f)
+function annotate_objective(
+        ::Val{A}, f
+    ) where {A <: Union{Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed}}
+    # Reverse mode accumulates adjoints in the shadow. Recreate it from the current
+    # objective so values and storage from earlier calls cannot affect this derivative.
+    shadow = Enzyme.make_zero(f)
+    shadow === f && return Const(f)
+    if A <: Union{BatchDuplicated, BatchDuplicatedNoNeed}
+        return A(f, (shadow,))
+    end
+    return A(f, shadow)
+end
+
+function inner_grad(mode::Mode, θ, bθ, f, p, annot = Val(Nothing)) where {Mode}
     Enzyme.autodiff(
         mode,
         Const(firstapply),
         Active,
-        Const(f),
+        annotate_objective(annot, f),
         Enzyme.Duplicated(θ, bθ),
         Const(p)
     )
@@ -170,12 +184,12 @@ end
 # `f` and `p` and pass the unwrapped ones here, so Enzyme differentiates the concrete
 # functions while the closure types stay problem-independent.
 
-function grad_with_primal!(mode::Mode, θ, bθ, f, p) where {Mode}
+function grad_with_primal!(mode::Mode, θ, bθ, f, p, annot) where {Mode}
     return Enzyme.autodiff(
         WithPrimal(mode),
         Const(firstapply),
         Active,
-        Const(f),
+        annotate_objective(annot, f),
         Enzyme.Duplicated(θ, bθ),
         Const(p)
     )[2]
@@ -283,12 +297,16 @@ function OptimizationBase.instantiate_function(
     end
 
     func_annot = function_annotation(adtype)
+    # A `Val` avoids a type-valued closure field during nested differentiation.
+    annot = Val(func_annot)
 
     if g == true && f.grad === nothing
         function grad(res, θ, p = p)
             Enzyme.make_zero!(res)
             # Function barrier so that we don't capture f.f and Enzyme compiles against the underlying objective
-            return inner_grad(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
+            return inner_grad(
+                rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+            )
         end
     elseif g == true
         grad = (G, θ, p = p) -> f.grad(G, θ, p)
@@ -303,7 +321,9 @@ function OptimizationBase.instantiate_function(
     elseif fg == true && f.fg === nothing
         function fg!(res, θ, p = p)
             Enzyme.make_zero!(res)
-            y = grad_with_primal!(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
+            y = grad_with_primal!(
+                rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+            )
             # The value comes back from a dynamic call when `f` is despecialized
             return OptimizationBase.despecializes(f) ? _despecialized_value(y, θ) : y
         end
@@ -445,9 +465,6 @@ function OptimizationBase.instantiate_function(
         seeds = Enzyme.onehot(x)
         Jaccache = Tuple(zeros(eltype(x), num_cons) for i in 1:length(x))
         y = zeros(eltype(x), num_cons)
-        # A `Val`, since a type-valued closure field breaks nested Enzyme differentiation.
-        annot = Val(func_annot)
-
         dup_annot = func_annot <: Union{
             Enzyme.Duplicated, Enzyme.BatchDuplicated,
             Enzyme.DuplicatedNoNeed, Enzyme.BatchDuplicatedNoNeed,
