@@ -90,21 +90,28 @@ end
         @test losses == objs
         @test grads ≈ explicit_grads
 
-        # Bounded and constrained paths. `negg` is negative away from [1, 1], so a
-        # positive objective in the state would be the negated value Optim minimizes.
-        for alg in (Optim.Fminbox(Optim.LBFGS()), Optim.IPNewton())
+        # Bounded and constrained paths, including a barrier weight large enough that
+        # Fminbox's internal value differs clearly from the objective.
+        for sense in (OptimizationBase.MinSense, OptimizationBase.MaxSense),
+                alg in (
+                    Optim.Fminbox(Optim.LBFGS()), Optim.Fminbox(Optim.LBFGS(); mu0 = 1.0),
+                    Optim.IPNewton(),
+                )
+
+            f = sense === OptimizationBase.MaxSense ? negg : g
             prob = OptimizationProblem(
-                optf, [-0.1, 0.1]; sense = OptimizationBase.MaxSense,
-                lb = [-2.0, -2.0], ub = [2.0, 2.0]
+                OptimizationFunction(f, OptimizationBase.AutoForwardDiff()), [-0.1, 0.1];
+                sense, lb = [-2.0, -2.0], ub = [0.5, 2.0]
             )
-            objs = Float64[]
+            seen = []
             callback = function (state, loss)
-                push!(objs, state.objective)
+                push!(seen, (copy(state.u), state.objective, copy(state.grad), loss))
                 return false
             end
             solve(prob, alg; maxiters = 5, callback)
-            @test !isempty(objs)
-            @test objs[1] < 0
+            @test !isempty(seen)
+            @test all(o ≈ f(u, nothing) && l == o for (u, o, _, l) in seen)
+            @test all(G ≈ ForwardDiff.gradient(x -> f(x, nothing), u) for (u, _, G, _) in seen)
         end
     end
 

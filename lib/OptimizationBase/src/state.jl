@@ -13,9 +13,6 @@ State passed to an optimization callback after a solver step.
 - `objective`: current objective value.
 - `grad`: current gradient, when available.
 - `hess`: current Hessian, when available.
-
-`objective`, `grad` and `hess` are those of the problem's objective as written, also
-under `sense = MaxSense`, even when the solver internally minimizes its negation.
 - `original`: solver-specific state object, when available.
 - `p`: current optimization parameters.
 
