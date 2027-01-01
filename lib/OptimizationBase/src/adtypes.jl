@@ -44,6 +44,13 @@ Note that only the unspecified derivative functions are defined. For example,
 if a `hess` function is supplied to the `OptimizationFunction`, then the
 Hessian is not defined via FiniteDiff.
 
+The generated objective `hess` and `fgh` compute the Hessian from one-sided second
+differences of the objective, sampling only on the `dir` side of the point. The step
+of each entry is enlarged from `sqrt(eps)` until roundoff is small and then checked
+for truncation error. Passing `relstep` or `absstep` instead fixes the step to
+those values. `fdtype` applies to the gradient part of `fgh`; `fdtype` and
+`fdhtype` do not change the objective Hessian stencil.
+
 ## Constructor
 
 ```julia
@@ -234,26 +241,16 @@ function generate_adtype(adtype)
 end
 
 function spadtype_to_spsoadtype(adtype)
-    if !(
-            adtype.dense_ad isa SciMLBase.NoAD ||
-                adtype.dense_ad isa DifferentiationInterface.SecondOrder ||
-                adtype.dense_ad isa AutoZygote
-        )
-        soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(adtype.dense_ad, adtype.dense_ad);
-            adtype.sparsity_detector,
-            adtype.coloring_algorithm
-        )
-    elseif adtype.dense_ad isa AutoZygote
-        soadtype = AutoSparse(
-            DifferentiationInterface.SecondOrder(AutoForwardDiff(), adtype.dense_ad);
-            adtype.sparsity_detector,
-            adtype.coloring_algorithm
-        )
-    else
-        soadtype = adtype
+    dense_ad = adtype.dense_ad
+    if dense_ad isa Union{SciMLBase.NoAD, DifferentiationInterface.SecondOrder}
+        return adtype
     end
-    return soadtype
+    outer = dense_ad isa Union{AutoZygote, AutoReverseDiff} ? AutoForwardDiff() : dense_ad
+    return AutoSparse(
+        DifferentiationInterface.SecondOrder(outer, dense_ad);
+        adtype.sparsity_detector,
+        adtype.coloring_algorithm
+    )
 end
 
 function filled_spad(adtype)
