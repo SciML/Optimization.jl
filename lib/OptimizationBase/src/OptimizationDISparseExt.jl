@@ -14,12 +14,6 @@ using SparseConnectivityTracer: SparseConnectivityTracer, TracerSparsityDetector
 using SparseMatrixColorings: SparseMatrixColorings, GreedyColoringAlgorithm,
     sparsity_pattern
 
-function _sparse_cons_iip(cons, y, x, p)
-    fill!(y, zero(eltype(y)))
-    cons(y, x, p)
-    return nothing
-end
-
 function instantiate_function(
         f::OptimizationFunction{true}, x, adtype::ADTypes.AutoSparse{<:AbstractADType},
         p = SciMLBase.NullParameters(), num_cons = 0;
@@ -210,8 +204,13 @@ function _instantiate_function(
         nothing
     elseif adtype.dense_ad isa ADTypes.AutoEnzyme
         # Give Enzyme the writable output explicitly and keep its allocation outside AD.
+        # Zeroing inside the differentiated function also zeroes the reused tangents.
         let cons = f.cons, num_cons = num_cons
-            cons_iip = (y, x, p) -> _sparse_cons_iip(cons, y, x, p)
+            function cons_iip(y, x, p)
+                fill!(y, zero(eltype(y)))
+                cons(y, x, p)
+                return nothing
+            end
             (x, p) -> (cons_iip, zeros(_cons_out_eltype(x, p), num_cons))
         end
     else
