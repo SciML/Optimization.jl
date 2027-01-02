@@ -3,6 +3,7 @@ using SafeTestsets, Test
 @testset "OptimizationBase AD" begin
     include("enzyme_lagrangian_hessian.jl")
     include("enzyme_oop_hessian_products.jl")
+    include("sparse_enzyme_cons_jacobian.jl")
     @safetestset "Enzyme objective annotation" include("enzyme_objective_annotation.jl")
     @safetestset "Lagrangian Hessian of the Zygote and Enzyme extensions" include(
         "extension_lagrangian_hessian.jl"
