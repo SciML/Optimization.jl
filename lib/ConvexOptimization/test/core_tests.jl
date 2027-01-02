@@ -457,10 +457,10 @@ end
 
     # not affine in the optimization variables at all (`u[1]^2` would now be a
     # lowerable quadratic atom; `u[1]^3` still is not)
-    @test_throws "affine in the optimization variables" solve_checked(
+    @test_throws "The objective is not affine in the optimization variables" solve_checked(
         pprob((u, p) -> p[1] * u[1]^3, [1.0]), ALG
     )
-    @test_throws "not affine in the variables" solve_checked(
+    @test_throws "Constraint 1 ($Z1) is not affine in the optimization variables" solve_checked(
         pprob(lin, [1.0]; constraints = [ConeConstraint((u, p) -> [u[1]^2 + p[1] * u[2] - 1.0], Z1)]), ALG
     )
     # u[i]^2 inside the norm is a nested atom; the element can change sign, so
@@ -469,13 +469,12 @@ end
         pprob((u, p) -> norm(u .^ 2 .- p[1], 2), [1.0]), ALG
     )
 
-    # a product of optimization variables: `linear_expansion` reports islin = true
-    # with a symbolic coefficient, so only the coefficient check catches it. This is
-    # what replaces `analyze` as the convexity gate on the parametric path.
-    @test_throws "still contains the optimization variable" solve_checked(
+    # Reject a product of optimization variables whether linear_expansion
+    # detects it directly or leaves a variable in the extracted terms.
+    @test_throws "The objective is not affine in the optimization variables" solve_checked(
         pprob((u, p) -> u[1] * u[2] + p[1] * u[1], [1.0]), ALG
     )
-    @test_throws "still contains the optimization variable" solve_checked(
+    @test_throws "Constraint 1 ($Z1) is not affine in the optimization variables" solve_checked(
         pprob(lin, [1.0]; constraints = [ConeConstraint((u, p) -> [u[1] * u[2] + p[1] - 1.0], Z1)]), ALG
     )
 
@@ -688,7 +687,7 @@ end
         ),
         # atom arguments must be affine in u
         (
-            "not affine in the optimization variables",
+            r"^The argument of atom 1 .* is not affine in the optimization variables",
             (u, p) -> abs2(u[1] * u[2]), [0.5, 0.5], nothing, (;),
         ),
 
@@ -704,7 +703,7 @@ end
         ),
         # w^3 is not a square and stays for the affinity check to reject
         (
-            "requires an objective that is affine",
+            "The objective is not affine in the optimization variables",
             (u, p) -> u[1]^3 + u[2], [0.5, 0.5], nothing, (;),
         ),
     )
@@ -2023,6 +2022,7 @@ end
         )
     )
     sol = solve_checked(logdet_con, logdet_alg)
+    @test SciMLBase.successful_retcode(sol.retcode)
     @test isapprox(sol.u, [1.0, 1.0]; atol = 1.0e-5)
     @test isapprox(sol.objective, 2.0; atol = 1.0e-5)
     @test length(sol.dual) == 1 && length(sol.dual[1]) == 1
@@ -2040,4 +2040,20 @@ end
         @test isapprox(sol.objective, (1 + θ[1] + θ[2]) / 2; atol = 1.0e-5)
         @test isapprox(sol.u, cold.u; atol = 1.0e-5)
     end
+end
+
+@testset "direct logdet constraint keeps curvature and affinity checks" begin
+    f = OptimizationFunction((u, p) -> u[1] + u[2])
+    conprob(g, set) = ConvexOptimizationProblem(
+        f, [1.0, 1.0]; constraints = [ConeConstraint(g, set)]
+    )
+    @test_throws "requires convex or affine components" solve(
+        conprob((u, p) -> [logdet([u[1] 0.0; 0.0 u[2]])], MOI.Nonpositives(1)), ALG
+    )
+    @test_throws r"^The argument of atom 1 .* is not affine in the optimization variables" solve(
+        conprob((u, p) -> [logdet([u[1] * u[2] 0.0; 0.0 u[2]])], MOI.Nonnegatives(1)), ALG
+    )
+    @test_throws "requires concave or affine components" solve(
+        conprob((u, p) -> [logdet([abs2(u[1]) 0.0; 0.0 u[2]])], MOI.Nonnegatives(1)), ALG
+    )
 end

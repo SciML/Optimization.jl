@@ -27,6 +27,8 @@ Objective atoms include `norm(w, p)` for `p = 1, 2, Inf`, scalar affine `abs(w)`
 
 The same atoms can appear in `<=` and `>=` constraints (`MOI.Nonpositives` and `MOI.Nonnegatives`): convex atoms must enter a `<=` row with a nonnegative coefficient, and concave atoms must enter a `>=` row with a nonnegative coefficient. Other cone constraints, including equalities, require affine components. Each atom is lowered through an epigraph or hypograph; internal cone constraints do not add entries to `sol.dual`.
 
+The log-determinant cone enforces the positive-definite domain of `logdet(X)`, including when it appears directly as a component of `MOI.Nonnegatives`.
+
 `ConeConstraint(g, MOI.PositiveSemidefiniteConeTriangle(n))` accepts the upper triangle of an affine symmetric matrix in column order: `[X[1,1], X[1,2], X[2,2], X[1,3], X[2,3], X[3,3], …]`. The matching `sol.dual` entry uses the same order.
 
 ## Parameters and limits
