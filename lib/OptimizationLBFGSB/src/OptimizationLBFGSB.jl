@@ -89,6 +89,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: LBFGSB}
     solver_kwargs = __map_optimizer_args(cache, cache.opt; maxiters, cache.solver_args...)
 
     if !isnothing(cache.f.cons)
+        maxiters = something(maxiters, 1000)
         eq_inds = [cache.lcons[i] == cache.ucons[i] for i in eachindex(cache.lcons)]
         ineq_inds = (!).(eq_inds)
 

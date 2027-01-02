@@ -36,6 +36,21 @@ import SciMLBase
     @time res = solve(prob, OptimizationLBFGSB.LBFGSB(), maxiters = 100)
     @test res.retcode == SciMLBase.ReturnCode.Success
 
+    @testset "Equality constraint with default maxiters" begin
+        function sum_constraint!(out, x, p)
+            out[1] = sum(x)
+            return nothing
+        end
+        optf = OptimizationFunction(
+            rosenbrock, OptimizationBase.AutoForwardDiff(); cons = sum_constraint!
+        )
+        prob = OptimizationProblem(optf, [-1.0, 1.0]; lcons = [0.0], ucons = [0.0])
+        alg = OptimizationLBFGSB.LBFGSB()
+        sol = solve(prob, alg)
+        @test abs(sum(sol.u)) <= alg.ϵ
+        @test sol.objective < rosenbrock(prob.u0)
+    end
+
     x0 = (-pi):0.001:pi
     y0 = sin.(x0)
     data = MLUtils.DataLoader((x0, y0), batchsize = 126)
