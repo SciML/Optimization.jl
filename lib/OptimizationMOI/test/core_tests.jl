@@ -312,6 +312,27 @@ end
 end
 
 @testset "MOI" begin
+    @testset "AutoSymbolics with lower-bounded linear constraints" begin
+        objective(x, p) = 12 * x[1] + 20 * x[2]
+        function constraints(res, x, p)
+            return res .= [6 * x[1] + 8 * x[2], 7 * x[1] + 12 * x[2]]
+        end
+        f = OptimizationFunction(objective, AutoSymbolics(); cons = constraints)
+        prob = OptimizationProblem(
+            f, zeros(2); lb = [0.0, 0.0], ub = [Inf, 3.0],
+            lcons = [100.0, 120.0], ucons = [Inf, Inf]
+        )
+        for opt in (
+                HiGHS.Optimizer(), MathOptInterface.OptimizerWithAttributes(HiGHS.Optimizer),
+            )
+            sol = solve(prob, opt; output_flag = false)
+            @test sol.retcode == ReturnCode.Success
+            # Both constraints are tight and their positive dual weights are 1/4 and 3/2.
+            @test sol.u ≈ [15.0, 1.25]
+            @test sol.objective ≈ 205.0
+        end
+    end
+
     @parameters c = 0.0
     @variables x[1:2] = [0.0, 0.0] [bounds = ([c, c], [Inf, Inf])]
     @parameters a = 3.0
