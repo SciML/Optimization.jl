@@ -205,7 +205,12 @@ function _instantiate_function(
     elseif adtype.dense_ad isa ADTypes.AutoEnzyme
         # Give Enzyme the writable output explicitly and keep its allocation outside AD.
         let cons = f.cons, num_cons = num_cons
-            (x, p) -> (cons, zeros(_cons_out_eltype(x, p), num_cons))
+            function cons_iip(y, x, p)
+                fill!(y, zero(eltype(y)))
+                cons(y, x, p)
+                return nothing
+            end
+            (x, p) -> (cons_iip, zeros(_cons_out_eltype(x, p), num_cons))
         end
     else
         cons_oop_p = let f = f, num_cons = num_cons
