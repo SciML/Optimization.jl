@@ -24,19 +24,19 @@ OptimizationBase = {path = "../OptimizationBase"}
 
 [compat]
 DocStringExtensions = "0.9.5, 0.10"
-ForwardDiff = "1.4"
+ForwardDiff = "1.4.2"
 julia = "1.10"
 LBFGSB = "0.4.1"
-MLUtils = "0.4.9"
+MLUtils = "0.4.10"
 OptimizationBase = "5.5.0"
 Pkg = "1"
 SafeTestsets = "0.1"
-SciMLBase = "3.21"
-SciMLLogging = "2"
+SciMLBase = "3.31.0"
+SciMLLogging = "2.0.2"
 SciMLTesting = "2.8"
 Test = "1.10"
 SparseArrays = "1.10"
-Zygote = "0.7.10"
+Zygote = "0.7.12"
 
 [targets]
 test = ["SciMLTesting", "Test", "SparseArrays", "ForwardDiff", "MLUtils", "Zygote", "SafeTestsets", "Pkg"]

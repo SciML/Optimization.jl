@@ -20,15 +20,15 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 OptimizationBase = {path = "../OptimizationBase"}
 
 [compat]
-ForwardDiff = "1.4"
+ForwardDiff = "1.4.2"
 GCMAES = "0.1.34"
 julia = "1.10"
 OptimizationBase = "5.5.0"
 Pkg = "1"
-Reexport = "1.2"
+Reexport = "1.2.2"
 SafeTestsets = "0.1"
-SciMLBase = "3.21"
-SciMLLogging = "2"
+SciMLBase = "3.31.0"
+SciMLLogging = "2.0.2"
 SciMLTesting = "2.8"
 Test = "1.10"
 

@@ -17,16 +17,16 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [compat]
-ForwardDiff = "1.4"
+ForwardDiff = "1.4.2"
 julia = "1.10"
 OptimizationBase = "5.5.0"
 Pkg = "1"
-Reexport = "1.2"
+Reexport = "1.2.2"
 SafeTestsets = "0.1"
-SciMLBase = "3.21"
-SciMLLogging = "2"
+SciMLBase = "3.31.0"
+SciMLLogging = "2.0.2"
 SciMLTesting = "2.8"
-SpeedMapping = "0.4"
+SpeedMapping = "0.4.1"
 Test = "1.10"
 
 [sources]

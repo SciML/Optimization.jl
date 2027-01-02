@@ -12,11 +12,11 @@ OptimizationNLPModels = {path = "../../../OptimizationNLPModels"}
 OptimizationBase = {path = "../../../OptimizationBase"}
 
 [compat]
-OptimizationNLPModels = "1"
-OptimizationBase = "5"
-Aqua = "0.8"
-JET = "0.9, 0.10, 0.11, 0.12"
+OptimizationNLPModels = "1.3.3"
+OptimizationBase = "5.2.0"
+Aqua = "0.8.17"
+JET = "0.9.18, 0.11.6, 0.12"
 julia = "1.10"
-OptimizationMadNLP = "2"
+OptimizationMadNLP = "2.2.2"
 SciMLTesting = "2.8"
 Test = "1"
