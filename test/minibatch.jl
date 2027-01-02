@@ -2,7 +2,9 @@ using Optimization, OrdinaryDiffEqTsit5, OptimizationOptimisers,
     SciMLSensitivity, Lux, Random, ComponentArrays, MLUtils
 using Test
 
-rng = Random.default_rng()
+# A fixed seed: the loss checks below assume a typical initialization, and an
+# unseeded one occasionally misses them (seen on 32-bit CI).
+rng = Random.Xoshiro(1234)
 
 function newtons_cooling(du, u, p, t)
     temp = u[1]
