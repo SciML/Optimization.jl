@@ -19,28 +19,29 @@ using ChainRulesCore
     end
 end
 
-function inner_grad(mode::Mode, θ, bθ, f, p) where {Mode}
+const DuplicatedObjective = Union{
+    Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed,
+}
+
+annotate_objective(::Val, f) = Const(f)
+function annotate_objective(::Val{A}, f) where {A <: DuplicatedObjective}
+    # Reverse mode accumulates adjoints in the shadow. Recreate it from the current
+    # objective so values and storage from earlier calls cannot affect this derivative.
+    shadow = Enzyme.make_zero(f)
+    # Both derivatives have a single lane, including when A specifies a batch width.
+    return shadow === f ? Const(f) : Duplicated(f, shadow)
+end
+
+function inner_grad(mode::Mode, θ, bθ, f, p, annot = Val(Nothing)) where {Mode}
     Enzyme.autodiff(
         mode,
         Const(firstapply),
         Active,
-        Const(f),
+        annotate_objective(annot, f),
         Enzyme.Duplicated(θ, bθ),
         Const(p)
     )
     return nothing
-end
-
-function hv_f2_alloc(mode::Mode, xdup, f, p) where {Mode}
-    Enzyme.autodiff(
-        mode,
-        Const(firstapply),
-        Active,
-        Const(f),
-        xdup,
-        Const(p)
-    )
-    return xdup
 end
 
 function inner_cons(x, fcons, p, num_cons::Int, i::Int)
@@ -69,14 +70,29 @@ function cons_f2_oop(mode, x, dx, fcons, p, i)
     return nothing
 end
 
-function lagrangian(x, _f::Function, cons::Function, p, λ, σ = one(eltype(x)))
-    res = zeros(eltype(x), length(λ))
-    cons(res, x, p)
-    return σ * _f(x, p) + lagrangian_constraints(λ, res)
+# σ f(x, p) + Σᵢ λᵢ cᵢ(x, p), and Σᵢ λᵢ cᵢ(x, p) for σ = 0, where the objective is not
+# evaluated, as it may be undefined at x. Enzyme needs one concrete return type, and the
+# objective's may differ from the constraints', for example with a Float32 x and a Float64 p.
+# In place, the caller picks one function before differentiating; out of place, the return
+# type is fixed instead (see `lagrangian_oop`).
+# The objective and constraints may be any callable. The type parameters make Julia
+# specialize on them, so that Enzyme sees static calls.
+function lagrangian(x, _f::F, cons::C, p, λ, σ) where {F, C}
+    return σ * _f(x, p) + lagrangian_cons(x, cons, p, λ)
 end
 
-function lagrangian_oop(x, _f::Function, cons::Function, p, λ, σ = one(eltype(x)))
-    return σ * _f(x, p) + lagrangian_constraints(λ, cons(x, p))
+function lagrangian_cons(x, cons::C, p, λ) where {C}
+    res = zeros(eltype(x), length(λ))
+    cons(res, x, p)
+    return lagrangian_constraints(λ, res)
+end
+
+# Out of place, one closure for both branches, with its return type fixed to `T`: a closure
+# with only the constraint term, built from a vector the constraints return, trips Enzyme's
+# static activity analysis on Julia 1.13 (`EnzymeRuntimeActivityError` on the returned array).
+function lagrangian_oop(x, _f::F, cons::C, p, λ, σ, ::Type{T}) where {F, C, T}
+    value = convert(T, lagrangian_constraints(λ, cons(x, p)))
+    return iszero(σ) ? value : value + convert(T, σ * _f(x, p))
 end
 
 # Keep the constraint contraction in Julia for nested Enzyme differentiation.
@@ -167,12 +183,12 @@ end
 # `f` and `p` and pass the unwrapped ones here, so Enzyme differentiates the concrete
 # functions while the closure types stay problem-independent.
 
-function grad_with_primal!(mode::Mode, θ, bθ, f, p) where {Mode}
+function grad_with_primal!(mode::Mode, θ, bθ, f, p, annot) where {Mode}
     return Enzyme.autodiff(
         WithPrimal(mode),
         Const(firstapply),
         Active,
-        Const(f),
+        annotate_objective(annot, f),
         Enzyme.Duplicated(θ, bθ),
         Const(p)
     )[2]
@@ -221,9 +237,39 @@ function cons_pushforward!(fmode, fcons, y, dy, θ, dθ, p)
     return nothing
 end
 
-# The Lagrangian closure over the concrete functions is built behind the barrier.
+# At σ = 0 with every λᵢ = 0 the Lagrangian is identically zero. Differentiating the
+# constraints would still multiply the zero adjoints by their derivatives, which gives NaN
+# where a derivative is infinite, such as that of √x₂ at x₂ = 0, so write zeros instead.
+function zero_lag_hessian!(vdbθ)
+    foreach(Enzyme.make_zero!, vdbθ)
+    return nothing
+end
+
+# The Lagrangian closure over the concrete functions is built behind the barrier, one closure
+# per branch, so that each has a concrete return type.
 function lagrangian_hessian!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
+    if iszero(σ)
+        lag_cons = x -> lagrangian_cons(x, cons, p, μ)
+        return lag_hessian!(θ, lag_cons, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    end
     lag = x -> lagrangian(x, f, cons, p, μ, σ)
+    return lag_hessian!(θ, lag, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+end
+
+function lagrangian_hessian_oop!(θ, f, cons, p, μ, σ, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
+    iszero(σ) && all(iszero, μ) && return zero_lag_hessian!(vdbθ)
+    T = promote_type(eltype(θ), eltype(μ), typeof(σ))
+    return lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, T, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    )
+end
+
+# `T` as a static parameter, so that the closure calls `lagrangian_oop` with a constant type.
+function lagrangian_hessian_oop!(
+        θ, f, cons, p, μ, σ, ::Type{T}, fmode, rmode, vdθ, bθ, vdbθ, batch_width
+    ) where {T}
+    lag = x -> lagrangian_oop(x, f, cons, p, μ, σ, T)
     return lag_hessian!(θ, lag, fmode, rmode, vdθ, bθ, vdbθ, batch_width)
 end
 
@@ -250,12 +296,21 @@ function OptimizationBase.instantiate_function(
     end
 
     func_annot = function_annotation(adtype)
+    # A `Val` avoids a type-valued closure field during nested differentiation.
+    annot = Val(func_annot)
+    objective_rmode = if adtype.mode isa Nothing && func_annot <: DuplicatedObjective
+        Enzyme.set_runtime_activity(rmode)
+    else
+        rmode
+    end
 
     if g == true && f.grad === nothing
         function grad(res, θ, p = p)
             Enzyme.make_zero!(res)
             # Function barrier so that we don't capture f.f and Enzyme compiles against the underlying objective
-            return inner_grad(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
+            return inner_grad(
+                objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+            )
         end
     elseif g == true
         grad = (G, θ, p = p) -> f.grad(G, θ, p)
@@ -270,7 +325,9 @@ function OptimizationBase.instantiate_function(
     elseif fg == true && f.fg === nothing
         function fg!(res, θ, p = p)
             Enzyme.make_zero!(res)
-            y = grad_with_primal!(rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p))
+            y = grad_with_primal!(
+                objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
+            )
             # The value comes back from a dynamic call when `f` is despecialized
             return OptimizationBase.despecializes(f) ? _despecialized_value(y, θ) : y
         end
@@ -412,9 +469,6 @@ function OptimizationBase.instantiate_function(
         seeds = Enzyme.onehot(x)
         Jaccache = Tuple(zeros(eltype(x), num_cons) for i in 1:length(x))
         y = zeros(eltype(x), num_cons)
-        # A `Val`, since a type-valued closure field breaks nested Enzyme differentiation.
-        annot = Val(func_annot)
-
         dup_annot = func_annot <: Union{
             Enzyme.Duplicated, Enzyme.BatchDuplicated,
             Enzyme.DuplicatedNoNeed, Enzyme.BatchDuplicatedNoNeed,
@@ -578,7 +632,7 @@ function OptimizationBase.instantiate_function(
             return
         end
     elseif lag_h == true && cons !== nothing
-        lag_h! = (θ, σ, μ, p = p) -> f.lag_h(θ, σ, μ, p)
+        lag_h! = (res, θ, σ, μ, p = p) -> f.lag_h(res, θ, σ, μ, p)
     else
         lag_h! = nothing
     end
@@ -932,9 +986,9 @@ function OptimizationBase.instantiate_function(
         end
 
         function lag_h!(θ, σ, μ, p = p)
-            lag = x -> lagrangian_oop(x, f.f, f.cons, p, μ, σ)
-            lag_hessian!(
-                θ, lag, fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ, lag_batch_width_value
+            lagrangian_hessian_oop!(
+                θ, f.f, f.cons, p, μ, σ, fmode, rmode, lag_vdθ, lag_bθ, lag_vdbθ,
+                lag_batch_width_value
             )
 
             H = Matrix{eltype(θ)}(undef, length(θ), length(θ))

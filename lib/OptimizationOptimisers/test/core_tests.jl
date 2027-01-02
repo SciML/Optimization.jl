@@ -338,6 +338,77 @@ end
         typeof(OptimizationBase.init(prob, Optimisers.Adam(); maxiters = 100))
 end
 
+struct AnchoredDescent <: Optimisers.AbstractRule end
+Optimisers.init(::AnchoredDescent, x) = x
+function Optimisers.apply!(::AnchoredDescent, anchor, x, dx)
+    return anchor, Optimisers.@lazy((dx + 2 * (x - anchor)) / 4)
+end
+
+@testset "In-place optimiser updates" begin
+    loss(u, p) = sum(abs2, u)
+    grad!(G, u, p) = (G .= 2 .* u)
+    optf = OptimizationFunction(loss; grad = grad!)
+    opt = Optimisers.Adam(2.0)
+
+    for x0 in (Float32[0.25, -0.5], Float64[0.25, -0.5], ComponentArray(x = [0.25, -0.5]))
+        initial = copy(x0)
+        prob = OptimizationProblem(optf, x0)
+        state = Optimisers.setup(opt, copy(x0))
+        G = similar(x0)
+        grad!(G, x0, nothing)
+        state, first_step = Optimisers.update(state, x0, G)
+        grad!(G, first_step, nothing)
+        _, last_step = Optimisers.update(state, first_step, G)
+        @test loss(first_step, nothing) > loss(initial, nothing)
+
+        for (save_best, expected) in ((true, initial), (false, last_step))
+            cache = OptimizationBase.init(prob, opt; maxiters = 2, save_best)
+            sol = OptimizationBase.solve!(cache)
+            @test sol.u == expected
+            @test sol.objective == loss(save_best ? initial : first_step, nothing)
+            @test cache.u0 == initial
+        end
+    end
+
+    @testset "Custom rule parameter ownership" begin
+        prob = OptimizationProblem(optf, [1.0])
+        rule = AnchoredDescent()
+        for opt in (rule, Optimisers.OptimiserChain(rule))
+            sol = solve(prob, opt; maxiters = 3, save_best = false)
+            @test sol.u == [0.5]
+        end
+    end
+
+    @testset "Custom callback snapshots" begin
+        x0 = [0.25, -0.5]
+        prob = OptimizationProblem(optf, x0)
+        snapshots = Vector{Float64}[]
+        values_at_callback = Vector{Float64}[]
+        function callback(state, loss)
+            push!(snapshots, state.u)
+            push!(values_at_callback, copy(state.u))
+            return false
+        end
+        sol = solve(prob, opt; maxiters = 3, save_best = false, callback)
+        @test length(snapshots) == 3
+        @test all(snapshots[i] !== snapshots[i + 1] for i in 1:2)
+        @test snapshots == values_at_callback
+        @test sol.u !== last(snapshots)
+    end
+
+    @testset "Multi-step Adam allocations" begin
+        prob = OptimizationProblem(optf, ones(10_000))
+        adam = Optimisers.Adam()
+        fast = OptimizationBase.init(prob, adam; maxiters = 20, save_best = false)
+        copying = OptimizationBase.init(
+            prob, adam; maxiters = 20, save_best = false, callback = (_, _) -> false
+        )
+        @test OptimizationBase.solve!(fast).u == OptimizationBase.solve!(copying).u
+        @test (@allocated OptimizationBase.solve!(fast)) <
+            (@allocated OptimizationBase.solve!(copying)) ÷ 2
+    end
+end
+
 @testset "User-supplied gradient without AD" begin
     # With no AD backend and no `fg`, the solver evaluates the objective itself and must
     # pass the parameters to it.

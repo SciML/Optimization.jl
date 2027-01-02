@@ -1,7 +1,7 @@
 name = "OptimizationLBFGSB"
 uuid = "22f7324a-a79d-40f2-bebe-3af60c77bd15"
 authors = ["paramthakkar123 <paramthakkar864@gmail.com>"]
-version = "1.6.2"
+version = "1.6.3"
 [deps]
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 LBFGSB = "5be7bae1-8223-5378-bac3-9e7378a2f6e6"
@@ -17,6 +17,7 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 MLUtils = "f1d291b0-491e-4a28-83b9-f70985020b54"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
 [sources]
 OptimizationBase = {path = "../OptimizationBase"}
@@ -34,7 +35,8 @@ SciMLBase = "3.21"
 SciMLLogging = "2"
 SciMLTesting = "2.8"
 Test = "1.10"
+SparseArrays = "1.10"
 Zygote = "0.7.10"
 
 [targets]
-test = ["SciMLTesting", "Test", "ForwardDiff", "MLUtils", "Zygote", "SafeTestsets", "Pkg"]
+test = ["SciMLTesting", "Test", "SparseArrays", "ForwardDiff", "MLUtils", "Zygote", "SafeTestsets", "Pkg"]

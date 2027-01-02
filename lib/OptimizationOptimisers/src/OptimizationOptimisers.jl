@@ -92,6 +92,8 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
     opt = cache.opt
     θ = copy(cache.u0)
     G = copy(θ)
+    # Adam owns its state buffers. Custom rules can retain references to θ.
+    inplace_update = opt isa Adam && cache.callback === OptimizationBase.DEFAULT_CALLBACK
 
     local x, min_err, min_θ
     x = convert(eltype(real(cache.u0)), Inf)
@@ -177,7 +179,11 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: AbstractRule
         # Skip update if gradient contains NaN or Inf values. `mapreduce` keeps the check
         # on-device for GPU arrays, where `all(isfinite, G)` would scalar-index.
         if Bool(mapreduce(isfinite, &, G; init = true))
-            state, θ = Optimisers.update(state, θ, G)
+            if inplace_update
+                state, θ = Optimisers.update!(state, θ, G)
+            else
+                state, θ = Optimisers.update(state, θ, G)
+            end
         else
             @SciMLMessage(
                 lazy"Skipping parameter update due to NaN or Inf in gradients at iteration $iterations",
