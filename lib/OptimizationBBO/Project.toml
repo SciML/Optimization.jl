@@ -26,7 +26,7 @@ OptimizationBase = {path = "../OptimizationBase"}
 BlackBoxOptim = "0.6.3"
 julia = "1.10"
 LogExpFunctions = "1"
-OptimizationBase = "5.5.0"
+OptimizationBase = "5.12.0"
 Pkg = "1"
 Random = "1.10"
 Reexport = "1.2"
