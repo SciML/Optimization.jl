@@ -327,6 +327,18 @@ end
     @test (sol = solve(prob, Optim.BFGS())) isa Any # test exception not thrown
     @test 10 * sol.objective < l1
 
+    @testset "Manual Hessian-vector product" begin
+        f(x, p) = sum(abs2, x .- p) / 2
+        grad!(G, x, p) = (G .= x .- p)
+        hv!(Hv, x, v, p) = copyto!(Hv, v)
+        p = [1.0, -2.0]
+        optf = OptimizationFunction(f; grad = grad!, hv = hv!)
+        prob = OptimizationProblem(optf, zeros(2), p)
+        sol = @test_logs min_level = Test.Logging.Warn solve(prob, Optim.KrylovTrustRegion())
+        @test successful_retcode(sol)
+        @test sol.u ≈ p
+    end
+
     # https://github.com/SciML/OptimizationBase.jl/issues/754 Optim.BFGS() with bounds and explicit gradient function
     optprob = OptimizationFunction(rosenbrock; grad = rosenbrock_grad!)
     prob = OptimizationProblem(optprob, x0, _p; lb = [-1.0, -1.0], ub = [0.8, 0.8])
