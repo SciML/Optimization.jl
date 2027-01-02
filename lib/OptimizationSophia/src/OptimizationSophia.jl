@@ -1,6 +1,5 @@
 module OptimizationSophia
 
-using Reexport
 using SciMLBase
 using OptimizationBase: OptimizationCache
 # Not re-exported: the optimization API comes from `Optimization`/`OptimizationBase`,
