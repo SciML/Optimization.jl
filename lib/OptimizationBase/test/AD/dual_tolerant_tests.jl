@@ -168,6 +168,37 @@ end
     end
 end
 
+@testset "dual p through fg matches grad" begin
+    fgf(x, p) = p[1] * x[1]^2 + p[2] * x[1] * x[2]
+    xfg = [1.0, 2.0]
+    pfg = [1.0, 1.0]
+    ad = AutoForwardDiff()
+    grad_sens_ref = [2.0 2.0; 0.0 1.0]
+    value_sens_ref = [1.0, 2.0]
+
+    for inplace in (true, false)
+        optf = inplace ? OptimizationFunction(fgf, ad) : OptimizationFunction{false}(fgf, ad)
+        optprob = OptimizationBase.instantiate_function(
+            optf, xfg, ad, pfg; g = true, fg = true
+        )
+        if inplace
+            grad_of_p = pp -> (buf = zeros(eltype(pp), 2); optprob.grad(buf, xfg, pp); buf)
+            fg_of_p = pp -> (buf = zeros(eltype(pp), 2); optprob.fg(buf, xfg, pp); buf)
+            fg_value_of_p = pp -> (buf = zeros(eltype(pp), 2); optprob.fg(buf, xfg, pp))
+        else
+            grad_of_p = pp -> optprob.grad(xfg, pp)
+            fg_of_p = pp -> optprob.fg(xfg, pp)[2]
+            fg_value_of_p = pp -> optprob.fg(xfg, pp)[1]
+        end
+
+        grad_sens = ForwardDiff.jacobian(grad_of_p, pfg)
+        @test grad_sens ≈ grad_sens_ref
+        @test ForwardDiff.jacobian(fg_of_p, pfg) ≈ grad_sens_ref
+        @test ForwardDiff.jacobian(fg_of_p, pfg) ≈ grad_sens
+        @test ForwardDiff.gradient(fg_value_of_p, pfg) ≈ value_sens_ref
+    end
+end
+
 @testset "parametrized cons_j (Enzyme)" begin
     # The dual-through path is not exercised for Enzyme (ForwardDiff-over-Enzyme
     # nesting is out of scope); this pins the `p`-accepting closure and the
