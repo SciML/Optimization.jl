@@ -1,9 +1,9 @@
 mutable struct MOIOptimizationNLPEvaluator{
         T, F <: OptimizationFunction, RC, LB, UB,
-        I, JT <: AbstractMatrix{T}, HT <: AbstractMatrix{T}, CHT <: AbstractMatrix{T}, S, CB,
+        I, JT <: AbstractMatrix{T}, HT <: AbstractMatrix{T}, CHT <: AbstractMatrix{T}, S, CB, RB,
     } <:
     MOI.AbstractNLPEvaluator
-    const f::F
+    f::F # replaced by `reinit!` when `p` changes
     reinit_cache::RC
     lb::LB
     ub::UB
@@ -21,6 +21,7 @@ mutable struct MOIOptimizationNLPEvaluator{
     # For a system-based problem `obj_expr`/`cons_expr` are only built by `MOI.initialize`
     # when the solver requests `:ExprGraph`; numeric-only solvers never pay for them.
     system_exprs_pending::Bool
+    const rebuild::RB
 end
 
 function Base.getproperty(evaluator::MOIOptimizationNLPEvaluator, x::Symbol)
@@ -37,13 +38,13 @@ struct MOIOptimizationNLPCache{E <: MOIOptimizationNLPEvaluator, O} <:
     solver_args::NamedTuple
 end
 
-function Base.getproperty(cache::MOIOptimizationNLPCache{E}, name::Symbol) where {E}
-    if name in fieldnames(E)
-        return getfield(cache.evaluator, name)
+function Base.getproperty(cache::MOIOptimizationNLPCache, name::Symbol)
+    if name in fieldnames(MOIOptimizationNLPCache)
+        return getfield(cache, name)
     elseif name in fieldnames(OptimizationBase.ReInitCache)
         return getfield(cache.evaluator.reinit_cache, name)
     end
-    return getfield(cache, name)
+    return getfield(cache.evaluator, name)
 end
 function Base.setproperty!(cache::MOIOptimizationNLPCache{E}, name::Symbol, x) where {E}
     if name in fieldnames(E)
@@ -54,6 +55,10 @@ function Base.setproperty!(cache::MOIOptimizationNLPCache{E}, name::Symbol, x) w
     # The cache itself is immutable; its own fields delegate reads through
     # `getproperty` but are never reassigned, so there is no valid setter.
     throw(ArgumentError(lazy"field `$name` of `MOIOptimizationNLPCache` is immutable and cannot be set"))
+end
+
+function SciMLBase.reinit!(cache::MOIOptimizationNLPCache; kwargs...)
+    return OptimizationBase.reinit_and_rebuild!(cache, cache.evaluator; kwargs...)
 end
 
 function SciMLBase.get_p(
@@ -138,14 +143,14 @@ function MOIOptimizationNLPCache(
                 prob.f.adtype.dense_ad isa ADTypes.AutoSymbolics
         )
         f = generate_exprs(prob)
-        f = OptimizationBase.instantiate_function(
+        f, rebuild = OptimizationBase.instantiate_rebuildable(
             f, reinit_cache, prob.f.adtype, num_cons;
             g = true, h = true, cons_j = true, cons_h = true
         )
     else
         # `eval_constraint_jacobian_transpose_product` falls back to `cons_j`, so only ask
         # for a `cons_vjp` that does not materialize the Jacobian.
-        f = OptimizationBase.instantiate_function(
+        f, rebuild = OptimizationBase.instantiate_rebuildable(
             f_prob, reinit_cache, prob.f.adtype, num_cons;
             g = true, h = true, cons_j = true, lag_h = true,
             cons_vjp = OptimizationBase._matrixfree_cons_vjp(prob.f, prob.f.adtype)
@@ -228,7 +233,8 @@ function MOIOptimizationNLPCache(
         0,
         expr,
         _cons_expr,
-        sys !== nothing
+        sys !== nothing,
+        rebuild
     )
     return MOIOptimizationNLPCache(evaluator, opt, NamedTuple(kwargs))
 end

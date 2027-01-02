@@ -56,35 +56,36 @@ cache = OptimizationCache(prob, alg; maxiters = 100)
 sol = solve!(cache)
 ```
 """
-struct OptimizationCache{
+mutable struct OptimizationCache{
         O, IIP, F <: SciMLBase.AbstractOptimizationFunction{IIP},
-        RC, LB, UB, LC, UC, S, P, C, M, V, PR,
+        RC, LB, UB, LC, UC, S, P, C, M, V, PR, RB,
     } <:
     SciMLBase.AbstractOptimizationCache
-    opt::O
-    f::F
-    reinit_cache::RC
-    lb::LB
-    ub::UB
-    lcons::LC
-    ucons::UC
-    sense::S
-    progress::P
-    callback::C
-    manifold::M
-    analysis_results::AnalysisResults
-    solver_args::NamedTuple
-    verbose::V
-    prob::PR
+    const opt::O
+    f::F # replaced by `reinit!` when `p` changes
+    const reinit_cache::RC
+    const lb::LB
+    const ub::UB
+    const lcons::LC
+    const ucons::UC
+    const sense::S
+    const progress::P
+    const callback::C
+    const manifold::M
+    const analysis_results::AnalysisResults
+    const solver_args::NamedTuple
+    const verbose::V
+    const prob::PR
+    const rebuild::RB
 end
 
 function OptimizationCache(
         opt, f, reinit_cache, lb, ub, lcons, ucons, sense, progress, callback,
-        manifold, analysis_results, solver_args, verbose
+        manifold, analysis_results, solver_args, verbose, prob = nothing
     )
     return OptimizationCache(
         opt, f, reinit_cache, lb, ub, lcons, ucons, sense, progress, callback,
-        manifold, analysis_results, solver_args, verbose, nothing
+        manifold, analysis_results, solver_args, verbose, prob, nothing
     )
 end
 
@@ -103,13 +104,7 @@ function OptimizationCache(
         kwargs...
     )
     prob_f, prob_p = despecialize(prob.f, prob.p)
-    if isa_dataiterator(prob_p)
-        reinit_cache = OptimizationBase.ReInitCache(prob.u0, iterate(prob_p)[1])
-        reinit_cache_passedon = OptimizationBase.ReInitCache(prob.u0, prob_p)
-    else
-        reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob_p)
-        reinit_cache_passedon = reinit_cache
-    end
+    reinit_cache = OptimizationBase.ReInitCache(prob.u0, prob_p)
 
     num_cons = prob.ucons === nothing ? 0 : length(prob.ucons)
 
@@ -154,7 +149,7 @@ function OptimizationCache(
         prob_f
     end
 
-    f = OptimizationBase.instantiate_function(
+    f, rebuild = OptimizationBase.instantiate_rebuildable(
         f_base, reinit_cache, f_base.adtype, num_cons;
         g = SciMLBase.requiresgradient(opt), h = SciMLBase.requireshessian(opt),
         hv = SciMLBase.requireshessian(opt), fg = SciMLBase.allowsfg(opt),
@@ -171,12 +166,12 @@ function OptimizationCache(
     end
 
     return OptimizationCache(
-        opt, f, reinit_cache_passedon, prob.lb, prob.ub, prob.lcons,
+        opt, f, reinit_cache, prob.lb, prob.ub, prob.lcons,
         prob.ucons, prob.sense,
         progress, despecialize_callback(prob.f, callback), manifold,
         AnalysisResults(obj_res, cons_res),
         merge((; maxiters, maxtime, abstol, reltol), NamedTuple(kwargs)),
-        processed_verbose, stored_prob(cache_store_prob, prob)
+        processed_verbose, stored_prob(cache_store_prob, prob), rebuild
     )
 end
 

@@ -3,6 +3,8 @@
 ```@docs
 SciMLBase.OptimizationFunction
 OptimizationBase.instantiate_function
+OptimizationBase.instantiate_rebuildable
+OptimizationBase.reinit_and_rebuild!
 OptimizationBase.lag_hess_structure
 ```
 

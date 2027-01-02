@@ -280,6 +280,17 @@ end
     end
 end
 
+@testset "reinit! with a new p on the NLP path" begin
+    obj(x, p) = (x[1] - p[1])^2 + (x[2] - p[2])^2
+    cons(res, x, p) = (res[1] = x[1] + x[2] - p[3]; nothing)
+    optf = OptimizationFunction(obj, AutoForwardDiff(); cons)
+    prob = OptimizationProblem(optf, zeros(2), [1.0, 1.0, 4.0]; lcons = [0.0], ucons = [0.0])
+    cache = init(prob, Ipopt.Optimizer(); print_level = 0)
+    @test solve!(cache).u ≈ [2.0, 2.0]
+    reinit!(cache; p = [3.0, 1.0, 2.0])
+    @test solve!(cache).u ≈ [2.0, 0.0] atol = 1.0e-6
+end
+
 @testset "common interface through the OptimizationMOI namespace" begin
     @variables x
     @parameters a = 1.0
