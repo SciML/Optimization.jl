@@ -73,23 +73,22 @@ end
     for detector in (TracerSparsityDetector(), KnownJacobianSparsityDetector(pattern))
         x = [0.5, 0.75, 0.25]
         p = [5.0]
-        ad = AutoSparse(AutoEnzyme(); sparsity_detector = detector)
+        ad = AutoSparse(AutoEnzyme(; mode = Enzyme.Forward); sparsity_detector = detector)
         f = OptimizationFunction((x, p) -> sum(abs2, x), ad; cons = cons!)
-        instantiated = OptimizationBase.instantiate_function(
-            f, x, ad, p, 2; cons_j = true, cons_vjp = true
-        )
+        jac = OptimizationBase.instantiate_function(f, x, ad, p, 2; cons_j = true)
+        product_only = OptimizationBase.instantiate_function(f, x, ad, p, 2; cons_vjp = true)
         for iteration in 1:2
             if iteration == 2
                 x[2] = 2.0
                 p[1] = 3.0
             end
             expected = [p[1] 2x[2] 0.0; 0.0 0.0 2x[3]]
-            J = similar(instantiated.cons_jac_prototype, eltype(x))
-            instantiated.cons_j(J, x, p)
+            J = similar(jac.cons_jac_prototype, eltype(x))
+            jac.cons_j(J, x, p)
             @test Matrix(J) ≈ expected
 
             vjp = zeros(3)
-            instantiated.cons_vjp(vjp, x, [2.0, 1.0])
+            product_only.cons_vjp(vjp, x, [2.0, 1.0])
             @test vjp ≈ expected' * [2.0, 1.0]
         end
     end
