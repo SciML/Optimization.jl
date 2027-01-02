@@ -49,6 +49,15 @@ The following special keyword arguments which are not covered by the common `sol
 For a more extensive documentation of all the algorithms and options, please consult the
 [`Documentation`](https://julianlsolvers.github.io/Optim.jl/stable/#)
 
+## Callbacks
+
+Use `callback(state, objective)` to inspect progress and return `true` to stop
+or `false` to continue. Treat `state.u` as read-only in OptimizationOptimJL
+callbacks. For example, `state.u .= 0` is unsupported as a way to reset an
+`LBFGS()` iteration. The array can alias Optim's iterate, and writing to it
+can leave the solver's cached objective and gradient inconsistent with that iterate.
+Use `copy(state.u)` if you need to modify the values for your own calculations.
+
 ## Reexported Optim.jl API
 
 `using OptimizationOptimJL` brings Optim.jl's optimizer names into scope, so that
