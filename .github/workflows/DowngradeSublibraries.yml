@@ -14,7 +14,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 jobs:
+  detect:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      other_projects: ${{ steps.compute.outputs.other_projects }}
+      prima_affected: ${{ steps.compute.outputs.prima_affected }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        with:
+          repository: SciML/.github
+          ref: v1
+          path: .sciml-dotgithub
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - name: Compute affected sublibraries
+        id: compute
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          projects=$(git diff --name-only "origin/${BASE_REF}...HEAD" |
+            julia .sciml-dotgithub/scripts/compute_affected_sublibraries.jl . --projects)
+          other_projects=$(jq -r 'map(select(. != "lib/OptimizationQuadDIRECT" and . != "lib/OptimizationPRIMA")) | join(" ")' <<< "$projects")
+          prima_affected=$(jq 'index("lib/OptimizationPRIMA") != null' <<< "$projects")
+          echo "other_projects=$other_projects" >> "$GITHUB_OUTPUT"
+          echo "prima_affected=$prima_affected" >> "$GITHUB_OUTPUT"
+
   downgrade-sublibraries:
+    needs: detect
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.detect.outputs.other_projects != '') }}
     uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
     secrets: "inherit"
     with:
@@ -23,15 +56,16 @@ jobs:
       # ModelingToolkit 11). Stdlibs and in-repo sublibraries are auto-populated by
       # the centralized workflow.
       skip: "SymbolicAnalysis"
+      projects: ${{ github.event_name == 'pull_request' && needs.detect.outputs.other_projects || '' }}
       exclude: "OptimizationQuadDIRECT OptimizationPRIMA"
       group-env-name: "OPTIMIZATION_TEST_GROUP"
       group-env-value: "Core"
-      # OptimizationQuadDIRECT has an unregistered URL source and is tested below
-      # with a manifest repair step after downgrade-compat.
 
   # libprima 0.7.1 needs an executable stack, which glibc 2.41 and later refuse to
   # load. Ubuntu 24.04 has glibc 2.39.
   downgrade-prima:
+    needs: detect
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.detect.outputs.prima_affected == 'true') }}
     uses: "SciML/.github/.github/workflows/sublibrary-downgrade.yml@v1"
     secrets: "inherit"
     with:
