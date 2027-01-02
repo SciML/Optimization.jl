@@ -72,6 +72,14 @@ Beyond the common arguments, the following optimizer parameters can be set as `k
   - `population`
   - `vector_storage`
 
+## Callback timing
+
+OptimizationNLopt invokes `callback(state, objective)` for each objective
+evaluation requested by NLopt. For `NLopt.LD_LBFGS()`, this includes the initial
+point and line search trial points. The callback can therefore see objective
+values that increase between calls. The adapter leaves `state.iter` at its
+default of `0`, so it cannot be used to identify accepted steps.
+
 ## Reexported NLopt.jl API
 
 `using OptimizationNLopt` brings the following names into scope. They are owned and

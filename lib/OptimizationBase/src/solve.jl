@@ -46,9 +46,19 @@ value, return code, and `OptimizationStats`.
 
 # Callbacks
 
-When supported by `alg`, `callback` is called after an optimization step as
-`callback(state, objective)`. `state` is an `OptimizationState`, and returning
-`true` stops the optimization. The default callback returns `false`.
+When supported by `alg`, the solver calls `callback(state, objective)` with an
+`OptimizationState`. Returning `true` requests that the solver stop. The default
+callback returns `false`.
+
+Callback timing depends on the solver and algorithm. Some callbacks report
+iterations, while others report objective evaluations, which can include line
+search trial points. For example, [OptimizationNLopt](@ref nlopt) calls the
+callback on each objective evaluation requested by NLopt.
+
+`SciMLBase.allowscallback(alg)` reports whether the algorithm accepts the
+`callback` keyword. The common API has no trait for callback timing. Consult
+the solver's documentation before treating callback values as a sequence of
+accepted iterates.
 
 # Examples
 

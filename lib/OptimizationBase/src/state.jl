@@ -4,11 +4,12 @@
         hess = nothing, original = nothing, p = nothing
     )
 
-State passed to an optimization callback after a solver step.
+State passed to an optimization callback at a solver-specific event.
 
 # Fields
 
-- `iter`: current iteration.
+- `iter`: solver-provided iteration or callback counter, when available.
+  Defaults to `0` when the solver does not supply it.
 - `u`: current optimization variables.
 - `objective`: current objective value.
 - `grad`: current gradient, when available.
