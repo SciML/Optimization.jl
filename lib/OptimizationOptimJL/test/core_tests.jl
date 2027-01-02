@@ -44,6 +44,17 @@ end
 end
 
 @testset "OptimizationOptimJL.jl" begin
+    @testset "Unsupported solver keywords" begin
+        optf = OptimizationFunction(
+            (x, p) -> sum(abs2, x); grad = (g, x, p) -> (g .= 2 .* x)
+        )
+        prob = OptimizationProblem(optf, [1.0, 2.0])
+        @test_throws ArgumentError("BFGS does not support keyword argument(s): epochs, unknown_option") solve(
+            prob, BFGS(); epochs = 10, g_abstol = 1.0e-8, unknown_option = true
+        )
+        @test solve(prob, BFGS(); g_abstol = 1.0e-8, maxiters = 10).u ≈ zeros(2) atol = 1.0e-8
+    end
+
     @testset "Issue #976 MaxSense with bounds" begin
         obj(x, p) = x[1] + x[2]
         lb = [0.0, 0.0]
