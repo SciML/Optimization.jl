@@ -42,6 +42,7 @@ end
 u0 = Float32[200.0]
 datasize = 30
 tspan = (0.0f0, 1.5f0)
+Random.seed!(0)
 rng = Random.default_rng()
 
 ann = Lux.Chain(Lux.Dense(1, 8, tanh), Lux.Dense(8, 1, tanh))
