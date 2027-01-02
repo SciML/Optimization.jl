@@ -14,6 +14,12 @@ using SparseConnectivityTracer: SparseConnectivityTracer, TracerSparsityDetector
 using SparseMatrixColorings: SparseMatrixColorings, GreedyColoringAlgorithm,
     sparsity_pattern
 
+function _sparse_cons_iip(cons, y, x, p)
+    fill!(y, zero(eltype(y)))
+    cons(y, x, p)
+    return nothing
+end
+
 function instantiate_function(
         f::OptimizationFunction{true}, x, adtype::ADTypes.AutoSparse{<:AbstractADType},
         p = SciMLBase.NullParameters(), num_cons = 0;
@@ -205,11 +211,7 @@ function _instantiate_function(
     elseif adtype.dense_ad isa ADTypes.AutoEnzyme
         # Give Enzyme the writable output explicitly and keep its allocation outside AD.
         let cons = f.cons, num_cons = num_cons
-            function cons_iip(y, x, p)
-                fill!(y, zero(eltype(y)))
-                cons(y, x, p)
-                return nothing
-            end
+            cons_iip = (y, x, p) -> _sparse_cons_iip(cons, y, x, p)
             (x, p) -> (cons_iip, zeros(_cons_out_eltype(x, p), num_cons))
         end
     else
