@@ -308,20 +308,32 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
             end
         end
         u0_type = eltype(cache.u0)
-        optim_f = Optim.TwiceDifferentiable(
-            _loss, gg, fg!, hh, cache.u0,
-            real(zero(u0_type)),
-            Optim.NLSolversBase.alloc_DF(
-                cache.u0,
-                real(zero(u0_type))
-            ),
-            isnothing(cache.f.hess_prototype) ?
-                Optim.NLSolversBase.alloc_H(
+        # The default Hessian buffer uses quadratic storage in the number of variables.
+        optim_f = if SciMLBase.requireshessian(cache.opt)
+            Optim.TwiceDifferentiable(
+                _loss, gg, fg!, hh, cache.u0,
+                real(zero(u0_type)),
+                Optim.NLSolversBase.alloc_DF(
                     cache.u0,
                     real(zero(u0_type))
-                ) :
-                similar(cache.f.hess_prototype, u0_type)
-        )
+                ),
+                isnothing(cache.f.hess_prototype) ?
+                    Optim.NLSolversBase.alloc_H(
+                        cache.u0,
+                        real(zero(u0_type))
+                    ) :
+                    similar(cache.f.hess_prototype, u0_type)
+            )
+        else
+            Optim.OnceDifferentiable(
+                _loss, gg, fg!, cache.u0,
+                real(zero(u0_type)),
+                Optim.NLSolversBase.alloc_DF(
+                    cache.u0,
+                    real(zero(u0_type))
+                )
+            )
+        end
     end
 
     opt_args = __map_optimizer_args(
