@@ -16,6 +16,10 @@ State passed to an optimization callback after a solver step.
 - `original`: solver-specific state object, when available.
 - `p`: current optimization parameters.
 
+`objective`, `grad` and `hess` are always those of the objective as written, also under
+`MaxSense` for solvers that minimize its negation; `original` is left as the solver
+reports it.
+
 # Examples
 
 ```julia
@@ -39,3 +43,23 @@ function OptimizationState(;
     )
     return OptimizationState(iter, u, objective, grad, hess, original, p)
 end
+
+# Under MaxSense a solver without native sense support minimizes -f (apply_sense); this gives
+# the callback the user's sign back, as build_solution does for the final objective (#858).
+struct SenseRestoredCallback{C}
+    callback::C
+end
+
+_negate(::Nothing) = nothing
+_negate(x) = -x    # a copy: `grad` and `hess` may be the solver's own buffers
+
+restore_sense(s::OptimizationState) = OptimizationState(
+    s.iter, s.u, _negate(s.objective), _negate(s.grad), _negate(s.hess), s.original, s.p
+)
+restore_sense(state) = state    # e.g. OptimizationODE passes `u`
+
+(c::SenseRestoredCallback)(state, loss, args...) = c.callback(restore_sense(state), -loss, args...)
+(c::SenseRestoredCallback)(state) = c.callback(restore_sense(state))
+
+sense_restored_callback(callback) = SenseRestoredCallback(callback)
+sense_restored_callback(callback::Union{NullCallback, Nothing}) = callback

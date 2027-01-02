@@ -27,6 +27,23 @@ import SciMLBase
     @test sol ≈ [1, 1]
 end
 
+# the callback gets the user's objective, not MadNLP's internal one, which is negated under
+# MaxSense and scaled when the gradient exceeds nlp_scaling_max_gradient (#858)
+@testset "Callback objective is in the user's sign ($sense)" for sense in (
+        OptimizationBase.MinSense, OptimizationBase.MaxSense,
+    )
+    q(x, p) = 1.0e4 * sum(abs2, x .- [1.0, 2.0])    # |∇q| ≫ 100 at x0, so MadNLP scales it
+    f = sense === OptimizationBase.MaxSense ? (x, p) -> -q(x, p) : q
+    seen = []
+    callback = (state, l) -> (push!(seen, (copy(MadNLP.variable(state.u)), state.objective, l)); false)
+    ad = SecondOrder(ADTypes.AutoForwardDiff(), ADTypes.AutoForwardDiff())
+    prob = OptimizationProblem(OptimizationFunction(f, ad), zeros(2); sense)
+    sol = solve(prob, MadNLPOptimizer(); callback)
+    @test sol.u ≈ [1.0, 2.0]
+    @test !isempty(seen)
+    @test all(o ≈ f(u, nothing) && l == o for (u, o, l) in seen)
+end
+
 @testset "tutorial" begin
     # 3 coupled variables on purpose: for a 2x2 pattern the upper- and
     # lower-triangle CSC enumerations coincide (by symmetry), so a 2x2 test

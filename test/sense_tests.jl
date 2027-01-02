@@ -149,3 +149,40 @@ const P0 = nothing
         @test res_orig == res_max
     end
 end
+
+# Solvers without native sense support minimize -f under MaxSense (apply_sense); their callbacks
+# must still see f, as sol.objective does (#858).
+@testset "Callback state is in the user's sign under MaxSense" begin
+    using OptimizationOptimisers, ForwardDiff
+    using ADTypes: AutoForwardDiff
+
+    @testset "Restored state copies, never mutates the solver's buffers" begin
+        seen = Ref{Any}()
+        cb = OptimizationBase.sense_restored_callback((state, l) -> (seen[] = (state, l); false))
+        G, H = [1.0, 2.0], [1.0 0.0; 0.0 3.0]
+        state = OptimizationBase.OptimizationState(; iter = 4, u = [0.5], objective = -2.0, grad = G, hess = H)
+        @test cb(state, -2.0) === false
+        restored, l = seen[]
+        @test (restored.objective, restored.grad, restored.hess, l) == (2.0, -G, -H, 2.0)
+        @test (restored.iter, restored.u) == (4, [0.5])
+        @test G == [1.0, 2.0] && H == [1.0 0.0; 0.0 3.0]
+        @test OptimizationBase.sense_restored_callback(OptimizationBase.DEFAULT_CALLBACK) ===
+            OptimizationBase.DEFAULT_CALLBACK
+    end
+
+    @testset "Optimisers.Adam ($sense)" for sense in (Optimization.MinSense, Optimization.MaxSense)
+        rosen(x, p) = (1.0 - x[1])^2 + 100.0 * (x[2] - x[1]^2)^2
+        f = sense === Optimization.MaxSense ? (x, p) -> -rosen(x, p) : rosen    # bounded in the solved direction
+        ∇f(x) = ForwardDiff.gradient(u -> f(u, nothing), x)
+        seen = []
+        callback = function (state, l)
+            push!(seen, (copy(state.u), state.objective, copy(state.grad), l))
+            return false
+        end
+        prob = OptimizationProblem(OptimizationFunction(f, AutoForwardDiff()), [-0.1, 0.1]; sense)
+        sol = solve(prob, Optimisers.Adam(0.01); callback, maxiters = 20)
+        @test length(seen) >= 20    # once per iteration, plus a final call
+        @test all(o ≈ f(u, nothing) && l == o && g ≈ ∇f(u) for (u, o, g, l) in seen)
+        @test sol.objective ≈ f(sol.u, nothing)
+    end
+end

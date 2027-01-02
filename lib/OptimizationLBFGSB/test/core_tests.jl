@@ -155,6 +155,21 @@ import SciMLBase
         nboxes = count(t -> t === Core.Box, something(src.ssavaluetypes, []))
         @test nboxes == 0
     end
+
+    # under MaxSense LBFGSB minimizes -f (apply_sense); the callback must still see f (#858)
+    @testset "Callback objective is in the user's sign ($sense)" for sense in (
+            OptimizationBase.MinSense, OptimizationBase.MaxSense,
+        )
+        rosen(x, p) = (1.0 - x[1])^2 + 100.0 * (x[2] - x[1]^2)^2
+        f = sense === OptimizationBase.MaxSense ? (x, p) -> -rosen(x, p) : rosen    # bounded in the solved direction
+        seen = []
+        callback = (state, l) -> (push!(seen, (copy(state.u), state.objective, l)); false)
+        prob = OptimizationProblem(OptimizationFunction(f, OptimizationBase.AutoForwardDiff()), [-0.1, 0.1]; sense)
+        sol = solve(prob, OptimizationLBFGSB.LBFGSB(); callback, maxiters = 50)
+        @test !isempty(seen)
+        @test all(o ≈ f(u, nothing) && l == o for (u, o, l) in seen)
+        @test sol.objective ≈ f(sol.u, nothing)
+    end
 end
 
 if isdefined(OptimizationBase.SciMLBase, :alg_spec) && isdefined(OptimizationBase.SciMLBase, :OptimizationAlgSpec)
