@@ -211,6 +211,27 @@ function SciMLBase.__init(
     )
 end
 
+# Optim's objective wrappers expect mutating gradient callbacks.
+function _gradient_callbacks(cache::OptimizationCache{O, true}) where {O}
+    return cache.f.grad, cache.f.fg
+end
+
+function _gradient_callbacks(cache::OptimizationCache{O, false}) where {O}
+    grad! = if cache.f.grad !== nothing
+        (G, θ) -> copyto!(G, cache.f.grad(θ, cache.p))
+    end
+    fg! = if cache.f.fg !== nothing
+        function (G, θ)
+            y, gradient = cache.f.fg(θ, cache.p)
+            if G !== nothing
+                copyto!(G, gradient)
+            end
+            return y
+        end
+    end
+    return grad!, fg!
+end
+
 function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.AbstractOptimizer}
     local x, cur, state
     !(cache.opt isa Optim.ZerothOrderOptimizer) && cache.f.grad === nothing &&
@@ -243,10 +264,11 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
         return cache.sense === OptimizationBase.MaxSense ? -__x : __x
     end
 
-    fg! = if cache.f.fg === nothing
+    grad!, value_gradient! = _gradient_callbacks(cache)
+    fg! = if value_gradient! === nothing
         function (G, θ)
             if G !== nothing
-                cache.f.grad(G, θ)
+                grad!(G, θ)
                 if cache.sense === OptimizationBase.MaxSense
                     G .*= -one(eltype(G))
                 end
@@ -255,12 +277,12 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
         end
     elseif cache.sense === OptimizationBase.MaxSense
         function (G, θ)
-            y = cache.f.fg(G, θ)
+            y = value_gradient!(G, θ)
             G .*= -one(eltype(G))
             return -y
         end
     else
-        cache.f.fg
+        value_gradient!
     end
 
     if cache.opt isa Optim.KrylovTrustRegion
@@ -273,7 +295,7 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {O <: Optim.Abstra
         optim_f = _make_hv_objective(_loss, fg!, hv, cache.u0)
     else
         gg = function (G, θ)
-            cache.f.grad(G, θ)
+            grad!(G, θ)
             return if cache.sense === OptimizationBase.MaxSense
                 G .*= -one(eltype(G))
             end
@@ -364,10 +386,11 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
         return cache.sense === OptimizationBase.MaxSense ? -__x : __x
     end
 
-    fg! = if cache.f.fg === nothing
+    grad!, value_gradient! = _gradient_callbacks(cache)
+    fg! = if value_gradient! === nothing
         function (G, θ)
             if G !== nothing
-                cache.f.grad(G, θ)
+                grad!(G, θ)
                 if cache.sense === OptimizationBase.MaxSense
                     G .*= -one(eltype(G))
                 end
@@ -376,16 +399,16 @@ function SciMLBase.__solve(cache::OptimizationCache{O}) where {
         end
     elseif cache.sense === OptimizationBase.MaxSense
         function (G, θ)
-            y = cache.f.fg(G, θ)
+            y = value_gradient!(G, θ)
             G .*= -one(eltype(G))
             return -y
         end
     else
-        cache.f.fg
+        value_gradient!
     end
 
     gg = function (G, θ)
-        cache.f.grad(G, θ)
+        grad!(G, θ)
         return if cache.sense === OptimizationBase.MaxSense
             G .*= -one(eltype(G))
         end
