@@ -32,6 +32,28 @@ end
 function parameter_shadow(runtime::Val{true}, seen, p::Union{Tuple, NamedTuple})
     return map(value -> parameter_shadow(runtime, seen, value), p)
 end
+function parameter_shadow(::Val{true}, seen, p::T) where {T}
+    if !isbitstype(T) && !ismutabletype(T)
+        preserve_passive_arrays!(seen, IdDict{Any, Nothing}(), p)
+    end
+    return Enzyme.make_zero(T, seen, p)
+end
+
+# Seed Enzyme's identity map through immutable parameter fields. Enzyme still
+# constructs the shadow, including any fields that already share a workspace shadow.
+function preserve_passive_arrays!(seen, visited, p::T) where {T}
+    (isbitstype(T) || ismutabletype(T) || haskey(seen, p) || haskey(visited, p)) &&
+        return nothing
+    visited[p] = nothing
+    for i in 1:fieldcount(T)
+        isdefined(p, i) && preserve_passive_arrays!(seen, visited, getfield(p, i))
+    end
+    return nothing
+end
+function preserve_passive_arrays!(seen, visited, p::Array{T}) where {T}
+    isbitstype(T) && get!(seen, p, p)
+    return nothing
+end
 
 annotate_objective(::Val, mode, f, p) = (Const(f), Const(p))
 function annotate_objective(::Val{A}, mode, f::F, p::P) where {A <: DuplicatedObjective, F, P}

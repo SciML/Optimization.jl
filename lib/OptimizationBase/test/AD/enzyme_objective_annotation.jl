@@ -39,9 +39,31 @@ function sampled_objective(table, workspace)
     end
 end
 
-function sampled_fg_bytes(fg, gradient, x, p)
-    fg(gradient, x, p)
-    return @allocated fg(gradient, x, p)
+function sampled_bytes(derivative, gradient, x, p)
+    derivative(gradient, x, p)
+    return @allocated derivative(gradient, x, p)
+end
+
+struct SampledParameters{D}
+    data::D
+    buffer::Vector{Float64}
+    reset::Bool
+
+    function SampledParameters(data::D, buffer; reset = false) where {D}
+        length(buffer) == 1 || throw(ArgumentError("expected a one-entry buffer"))
+        return new{D}(data, buffer, reset)
+    end
+end
+
+sampled_table(data::Vector) = data
+sampled_table(data::NamedTuple) = only(data.tables)
+
+function sampled_parameter_loss(x, p, scratch)
+    scratch[1] = x[1] - sampled_table(p.data)[end]
+    if p.reset
+        p.buffer[1] = 0.5
+    end
+    return abs2(p.buffer[1]) + abs2(x[2])
 end
 
 @testset "Enzyme objective annotation" begin
@@ -219,7 +241,7 @@ end
             jac = zeros(1, 2)
             fi.cons_j(jac, x, p)
             @test jac == [8.0 -6.0]
-            push!(allocations, sampled_fg_bytes(fi.fg, grad, x, p))
+            push!(allocations, sampled_bytes(fi.fg, grad, x, p))
         end
         @test maximum(allocations) <= 8192
     end
@@ -258,7 +280,42 @@ end
             @test grad == [10.0, -6.0]
             fi.grad(grad, x, p)
             @test grad == [10.0, -6.0]
-            @test sampled_fg_bytes(fi.fg, grad, x, p) <= 8192
+            @test sampled_bytes(fi.fg, grad, x, p) <= 8192
+        end
+    end
+
+    @testset "Custom parameters, mode=$mode, declared=$declared, nested=$nested" for mode in (
+                nothing, Enzyme.set_runtime_activity(Enzyme.Reverse), Enzyme.Reverse,
+            ), declared in (false, true), nested in (false, true)
+        ad = declared ? AutoEnzyme(; mode) : AutoEnzyme(; mode, function_annotation = Duplicated)
+        workspace = zeros(1)
+        objective = if declared
+            EnzymeWorkspace(sampled_parameter_loss, workspace)
+        else
+            (x, p) -> sampled_parameter_loss(x, p, workspace)
+        end
+        f = OptimizationFunction{true}(objective, ad)
+        gradient = similar(x)
+        for n in (mode === Enzyme.Reverse ? (512,) : (512, 4_194_304))
+            table = fill(1.5, n)
+            data = nested ? (; tables = (table,), label = :sample) : table
+            detached = [0.5]
+            p = SampledParameters(data, workspace)
+            fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+            for (buffer, reset) in ((workspace, false), (detached, false), (workspace, true), (workspace, false))
+                params = SampledParameters(data, buffer; reset)
+                expected = buffer === workspace && !reset ? [1.0, -6.0] : [0.0, -6.0]
+                fi.grad(gradient, x, params)
+                @test gradient == expected
+                @test fi.fg(gradient, x, params) == 9.25
+                @test gradient == expected
+                @test workspace == detached == [0.5]
+                if mode !== Enzyme.Reverse
+                    @test sampled_bytes(fi.grad, gradient, x, params) <= 8192
+                    @test sampled_bytes(fi.fg, gradient, x, params) <= 8192
+                end
+            end
+            @test all(==(1.5), table)
         end
     end
 
