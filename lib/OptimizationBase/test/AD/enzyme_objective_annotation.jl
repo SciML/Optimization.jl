@@ -14,6 +14,58 @@ function aliased_workspace(input, output)
     end
 end
 
+function overwrite_workspace(x, p, buffer)
+    if p.params_last
+        buffer[1] = x[1]
+        p.buffer[1] = p.target
+        selected = p.select_capture ? buffer : p.buffer
+        return abs2(x[1] - selected[1]) + abs2(x[2])
+    else
+        p.buffer[1] = p.target
+        buffer[1] = x[1]
+        selected = p.select_capture ? buffer : p.buffer
+        return abs2(p.target - selected[1]) + abs2(x[2])
+    end
+end
+
+function sampled_objective(table, workspace)
+    return EnzymeWorkspace(workspace) do x, p, scratch
+        residual = x[1] - table[p.index]
+        if scratch !== nothing
+            scratch[1] = residual
+            residual = p.use_workspace ? scratch[1] : x[1] - table[p.index]
+        end
+        return abs2(residual) + abs2(x[2])
+    end
+end
+
+function sampled_bytes(derivative, gradient, x, p)
+    derivative(gradient, x, p)
+    return @allocated derivative(gradient, x, p)
+end
+
+struct SampledParameters{D}
+    data::D
+    buffer::Vector{Float64}
+    reset::Bool
+
+    function SampledParameters(data::D, buffer; reset = false) where {D}
+        length(buffer) == 1 || throw(ArgumentError("expected a one-entry buffer"))
+        return new{D}(data, buffer, reset)
+    end
+end
+
+sampled_table(data::Vector) = data
+sampled_table(data::NamedTuple) = only(data.tables)
+
+function sampled_parameter_loss(x, p, scratch)
+    scratch[1] = x[1] - sampled_table(p.data)[end]
+    if p.reset
+        p.buffer[1] = 0.5
+    end
+    return abs2(p.buffer[1]) + abs2(x[2])
+end
+
 @testset "Enzyme objective annotation" begin
     @test Base.get_extension(OptimizationBase, :OptimizationEnzymeExt) !== nothing
     x = [2.0, -3.0]
@@ -79,7 +131,9 @@ end
         end
     end
 
-    @testset "Read-only targets, $spec" for spec in (FullSpecialize, AutoDespecialize)
+    @testset "Read-only targets, $spec, $mode" for spec in (FullSpecialize, AutoDespecialize),
+            mode in (nothing, Enzyme.Reverse, Enzyme.set_runtime_activity(Enzyme.Reverse))
+        selector_ad = AutoEnzyme(; function_annotation = Enzyme.Duplicated, mode)
         captured_target = [7.0, -2.0]
         reads = Ref(0)
         function objective(x, p)
@@ -87,12 +141,12 @@ end
             target = p.captured ? captured_target : p.target
             return sum(abs2, x .- target)
         end
-        of = OptimizationFunction{true, spec}(objective, backend)
+        of = OptimizationFunction{true, spec}(objective, selector_ad)
         for captured in (false, true)
             p = (; captured, target = [-2.0, 1.0])
             target = captured ? captured_target : p.target
             f, params = OptimizationBase.despecialize(of, p)
-            fi = OptimizationBase.instantiate_function(f, x, backend, params; g = true, fg = true)
+            fi = OptimizationBase.instantiate_function(f, x, selector_ad, params; g = true, fg = true)
             grad = zeros(2)
             reads[] = 0
             @test fi.fg(grad, x) == sum(abs2, x .- target)
@@ -104,6 +158,164 @@ end
             sol = solve(OptimizationProblem(of, copy(x), p), LBFGSB(); maxiters = 20)
             @test sol.u ≈ target
             @test abs(sol.objective) < 1.0e-16
+        end
+    end
+
+    @testset "Objective and parameter aliases, $mode, declared=$declared" for mode in (
+                nothing, Enzyme.Reverse, Enzyme.set_runtime_activity(Enzyme.Reverse),
+            ), declared in (false, true)
+        ad = declared ? AutoEnzyme(; mode) : AutoEnzyme(; function_annotation = Enzyme.Duplicated, mode)
+        workspace = zeros(1)
+        objective = if declared
+            EnzymeWorkspace(overwrite_workspace, workspace)
+        else
+            (x, p) -> overwrite_workspace(x, p, workspace)
+        end
+        f = OptimizationFunction{true}(objective, ad)
+        grad = similar(x)
+        for params_last in (false, true), select_capture in (false, true), shared in (false, true)
+            p = (; params_last, select_capture, target = 7.0, buffer = shared ? workspace : zeros(1))
+            fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+            uses_x_and_target = shared || (select_capture != params_last)
+            expected_grad = uses_x_and_target ? [-10.0, -6.0] : [0.0, -6.0]
+            expected_value = uses_x_and_target ? 34.0 : 9.0
+            fi.grad(grad, x)
+            @test grad == expected_grad
+            @test fi.fg(grad, x) == expected_value
+            @test grad == expected_grad
+            @test workspace[1] == (shared && params_last ? 7.0 : 2.0)
+            @test p.buffer[1] == (shared && !params_last ? 2.0 : 7.0)
+            if shared
+                sol = solve(OptimizationProblem(f, copy(x), p), LBFGSB(); maxiters = 20)
+                @test sol.u ≈ [7.0, 0.0]
+                @test abs(sol.objective) < 1.0e-16
+            end
+        end
+    end
+
+    @testset "Declared workspace with replaced storage and read-only selection" begin
+        state = Ref((buffer = zeros(2),))
+        table = [7.0, -2.0]
+        visits = Ref(0)
+        objective = EnzymeWorkspace(state) do x, p, state
+            visits[] += 1
+            if p.replace
+                state[] = (; buffer = 2 .* x)
+            end
+            target = p.use_workspace ? state[].buffer : table
+            return sum(abs2, x .- target)
+        end
+        p = (; replace = true, use_workspace = true)
+        ad = AutoEnzyme(; function_annotation = Duplicated)
+        f = OptimizationFunction{true}(objective, ad)
+        fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+        grad = similar(x)
+        @test fi.fg(grad, x) == 13.0
+        @test grad == [4.0, -6.0]
+        @test state[].buffer == [4.0, -6.0]
+        @test visits[] == 1
+        fi.grad(grad, x, (; replace = false, use_workspace = true))
+        @test grad == [-4.0, 6.0]
+        @test visits[] == 2
+        @test fi.fg(grad, x, (; replace = false, use_workspace = false)) == 26.0
+        @test grad == [-10.0, -2.0]
+        @test table == [7.0, -2.0]
+        @test visits[] == 3
+    end
+
+    @testset "Sampled read-only data, workspace=$writable" for writable in (false, true)
+        ad = AutoEnzyme(; function_annotation = Duplicated)
+        grad = similar(x)
+        weights = [2.0, 1.0]
+        cons!(out, x, p) = (out[1] = sum(weights .* abs2.(x)); nothing)
+        allocations = Int[]
+        for n in (512, 65_536, 4_194_304)
+            p = (; index = n, use_workspace = writable)
+            objective = sampled_objective(fill(1.5, n), writable ? zeros(1) : nothing)
+            f = OptimizationFunction{true}(objective, ad; cons = cons!)
+            fi = OptimizationBase.instantiate_function(f, x, ad, p, 1; g = true, fg = true, cons_j = true)
+            @test (@inferred fi.fg(grad, x, p)) == 9.25
+            @test grad == [1.0, -6.0]
+            @test (@inferred fi.grad(grad, x, p)) === nothing
+            @test grad == [1.0, -6.0]
+            jac = zeros(1, 2)
+            fi.cons_j(jac, x, p)
+            @test jac == [8.0 -6.0]
+            push!(allocations, sampled_bytes(fi.fg, grad, x, p))
+        end
+        @test maximum(allocations) <= 8192
+    end
+
+    @testset "Concurrent calls with shared read-only captures" begin
+        objective = sampled_objective([1.5, 3.5], nothing)
+        ad = AutoEnzyme(; mode = Enzyme.Reverse)
+        p = (; index = 1, use_workspace = false)
+        f = OptimizationFunction{true}(objective, ad)
+        fi = OptimizationBase.instantiate_function(f, x, ad, p; fg = true)
+        tasks = map((1, 2)) do index
+            Threads.@spawn begin
+                grad = similar(x)
+                value = fi.fg(grad, x, (; index, use_workspace = false))
+                return value, grad
+            end
+        end
+        @test fetch.(tasks) == ((9.25, [1.0, -6.0]), (11.25, [-3.0, -6.0]))
+    end
+
+    @testset "Read-only parameters, nested=$nested" for nested in (false, true)
+        ad = AutoEnzyme(; function_annotation = Duplicated)
+        weight = [2.0]
+        objective = if nested
+            (x, p) -> abs2(weight[1] * x[1] - p.data[1][end]) + abs2(x[2])
+        else
+            (x, p) -> abs2(weight[1] * x[1] - p[end]) + abs2(x[2])
+        end
+        f = OptimizationFunction{true}(objective, ad)
+        grad = similar(x)
+        for n in (512, 4_194_304)
+            table = fill(1.5, n)
+            p = nested ? (; data = (table,)) : table
+            fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+            @test fi.fg(grad, x, p) == 15.25
+            @test grad == [10.0, -6.0]
+            fi.grad(grad, x, p)
+            @test grad == [10.0, -6.0]
+            @test sampled_bytes(fi.fg, grad, x, p) <= 8192
+        end
+    end
+
+    @testset "Custom parameters, mode=$mode, declared=$declared, nested=$nested" for mode in (
+                nothing, Enzyme.set_runtime_activity(Enzyme.Reverse), Enzyme.Reverse,
+            ), declared in (false, true), nested in (false, true)
+        ad = declared ? AutoEnzyme(; mode) : AutoEnzyme(; mode, function_annotation = Duplicated)
+        workspace = zeros(1)
+        objective = if declared
+            EnzymeWorkspace(sampled_parameter_loss, workspace)
+        else
+            (x, p) -> sampled_parameter_loss(x, p, workspace)
+        end
+        f = OptimizationFunction{true}(objective, ad)
+        gradient = similar(x)
+        for n in (mode === Enzyme.Reverse ? (512,) : (512, 4_194_304))
+            table = fill(1.5, n)
+            data = nested ? (; tables = (table,), label = :sample) : table
+            detached = [0.5]
+            p = SampledParameters(data, workspace)
+            fi = OptimizationBase.instantiate_function(f, x, ad, p; g = true, fg = true)
+            for (buffer, reset) in ((workspace, false), (detached, false), (workspace, true), (workspace, false))
+                params = SampledParameters(data, buffer; reset)
+                expected = buffer === workspace && !reset ? [1.0, -6.0] : [0.0, -6.0]
+                fi.grad(gradient, x, params)
+                @test gradient == expected
+                @test fi.fg(gradient, x, params) == 9.25
+                @test gradient == expected
+                @test workspace == detached == [0.5]
+                if mode !== Enzyme.Reverse
+                    @test sampled_bytes(fi.grad, gradient, x, params) <= 8192
+                    @test sampled_bytes(fi.fg, gradient, x, params) <= 8192
+                end
+            end
+            @test all(==(1.5), table)
         end
     end
 

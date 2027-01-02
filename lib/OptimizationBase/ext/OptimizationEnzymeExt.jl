@@ -1,7 +1,7 @@
 module OptimizationEnzymeExt
 
 import OptimizationBase, OptimizationBase.ArrayInterface
-using OptimizationBase: _despecialized_value
+using OptimizationBase: EnzymeWorkspace, _despecialized_value
 import SciMLBase: OptimizationFunction, unwrapped_f, unwrap_parameters
 import SciMLBase
 import OptimizationBase.LinearAlgebra: I
@@ -10,8 +10,8 @@ using Enzyme
 using Core: Vararg
 using ChainRulesCore
 
-@inline function firstapply(f::F, θ, p) where {F}
-    res = f(θ, p)
+@inline function firstapply(f::F, θ, p, args...) where {F}
+    res = f(θ, p, args...)
     return if isa(res, AbstractFloat)
         res
     else
@@ -23,24 +23,67 @@ const DuplicatedObjective = Union{
     Duplicated, DuplicatedNoNeed, BatchDuplicated, BatchDuplicatedNoNeed,
 }
 
-annotate_objective(::Val, f) = Const(f)
-function annotate_objective(::Val{A}, f) where {A <: DuplicatedObjective}
-    # Reverse mode accumulates adjoints in the shadow. Recreate it from the current
-    # objective so values and storage from earlier calls cannot affect this derivative.
-    shadow = Enzyme.make_zero(f)
-    # Both derivatives have a single lane, including when A specifies a batch width.
-    return shadow === f ? Const(f) : Duplicated(f, shadow)
+parameter_shadow(::Val, seen, p) = Enzyme.make_zero(typeof(p), seen, p)
+function parameter_shadow(::Val{true}, seen, p::Array{T}) where {T}
+    isbitstype(T) || return Enzyme.make_zero(typeof(p), seen, p)
+    # At runtime, a shadow equal to its primal marks the array as inactive.
+    return get!(seen, p, p)::typeof(p)
+end
+function parameter_shadow(runtime::Val{true}, seen, p::Union{Tuple, NamedTuple})
+    return map(value -> parameter_shadow(runtime, seen, value), p)
+end
+function parameter_shadow(::Val{true}, seen, p::T) where {T}
+    if !isbitstype(T) && !ismutabletype(T)
+        preserve_passive_arrays!(seen, IdDict{Any, Nothing}(), p)
+    end
+    return Enzyme.make_zero(T, seen, p)
 end
 
-function inner_grad(mode::Mode, θ, bθ, f, p, annot = Val(Nothing)) where {Mode}
-    Enzyme.autodiff(
-        mode,
-        Const(firstapply),
-        Active,
-        annotate_objective(annot, f),
-        Enzyme.Duplicated(θ, bθ),
-        Const(p)
+# Seed Enzyme's identity map through immutable parameter fields. Enzyme still
+# constructs the shadow, including any fields that already share a workspace shadow.
+function preserve_passive_arrays!(seen, visited, p::T) where {T}
+    (isbitstype(T) || ismutabletype(T) || haskey(seen, p) || haskey(visited, p)) &&
+        return nothing
+    visited[p] = nothing
+    for i in 1:fieldcount(T)
+        isdefined(p, i) && preserve_passive_arrays!(seen, visited, getfield(p, i))
+    end
+    return nothing
+end
+function preserve_passive_arrays!(seen, visited, p::Array{T}) where {T}
+    isbitstype(T) && get!(seen, p, p)
+    return nothing
+end
+
+annotate_objective(::Val, mode, f, p) = (Const(f), Const(p))
+function annotate_objective(::Val{A}, mode, f::F, p::P) where {A <: DuplicatedObjective, F, P}
+    # Use the same identity map for every argument that can share writable storage.
+    seen = IdDict()
+    df = Enzyme.make_zero(F, seen, f)
+    df === f && return Const(f), Const(p)
+    # Bits parameters cannot share mutable storage. Both derivatives use one lane.
+    isbitstype(P) && return Duplicated(f, df), Const(p)
+    dp = parameter_shadow(Val(Enzyme.runtime_activity(mode)), seen, p)
+    return Duplicated(f, df), dp === p ? Const(p) : Duplicated(p, dp)
+end
+
+function objective_autodiff(mode, θ, bθ, f, p, annot)
+    af, ap = annotate_objective(annot, mode, f, p)
+    return Enzyme.autodiff(mode, Const(firstapply), Active, af, Duplicated(θ, bθ), ap)
+end
+
+workspace_annotation(annot) = annot
+workspace_annotation(::Val{Nothing}) = Val(Duplicated)
+
+function objective_autodiff(mode, θ, bθ, f::EnzymeWorkspace, p, annot)
+    aw, ap = annotate_objective(workspace_annotation(annot), mode, f.workspace, p)
+    return Enzyme.autodiff(
+        mode, Const(firstapply), Active, Const(f.f), Duplicated(θ, bθ), ap, aw
     )
+end
+
+function inner_grad(mode::Mode, θ, bθ, f, p) where {Mode}
+    Enzyme.autodiff(mode, Const(firstapply), Active, Const(f), Duplicated(θ, bθ), Const(p))
     return nothing
 end
 
@@ -184,14 +227,7 @@ end
 # functions while the closure types stay problem-independent.
 
 function grad_with_primal!(mode::Mode, θ, bθ, f, p, annot) where {Mode}
-    return Enzyme.autodiff(
-        WithPrimal(mode),
-        Const(firstapply),
-        Active,
-        annotate_objective(annot, f),
-        Enzyme.Duplicated(θ, bθ),
-        Const(p)
-    )[2]
+    return objective_autodiff(WithPrimal(mode), θ, bθ, f, p, annot)[2]
 end
 
 # Forward over reverse (`inner_grad`, `cons_f2`) for Hessians and Hessian-vector products.
@@ -298,7 +334,10 @@ function OptimizationBase.instantiate_function(
     func_annot = function_annotation(adtype)
     # A `Val` avoids a type-valued closure field during nested differentiation.
     annot = Val(func_annot)
-    objective_rmode = if adtype.mode isa Nothing && func_annot <: DuplicatedObjective
+    objective_rmode = if adtype.mode isa Nothing && (
+            func_annot <: DuplicatedObjective ||
+                (func_annot === Nothing && unwrapped_f(f.f) isa EnzymeWorkspace)
+        )
         Enzyme.set_runtime_activity(rmode)
     else
         rmode
@@ -308,9 +347,10 @@ function OptimizationBase.instantiate_function(
         function grad(res, θ, p = p)
             Enzyme.make_zero!(res)
             # Function barrier so that we don't capture f.f and Enzyme compiles against the underlying objective
-            return inner_grad(
+            objective_autodiff(
                 objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
             )
+            return nothing
         end
     elseif g == true
         grad = (G, θ, p = p) -> f.grad(G, θ, p)
@@ -325,11 +365,11 @@ function OptimizationBase.instantiate_function(
     elseif fg == true && f.fg === nothing
         function fg!(res, θ, p = p)
             Enzyme.make_zero!(res)
-            y = grad_with_primal!(
+            primal = grad_with_primal!(
                 objective_rmode, θ, res, unwrapped_f(f.f), unwrap_parameters(p), annot
             )
             # The value comes back from a dynamic call when `f` is despecialized
-            return OptimizationBase.despecializes(f) ? _despecialized_value(y, θ) : y
+            return OptimizationBase.despecializes(f) ? _despecialized_value(primal, θ) : primal
         end
     elseif fg == true
         fg! = (res, θ, p = p) -> f.fg(res, θ, p)

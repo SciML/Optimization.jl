@@ -125,6 +125,7 @@ export init, solve!, remake, ReturnCode, successful_retcode, NoAD
 export EnsembleProblem, EnsembleSerial, EnsembleThreads, EnsembleDistributed
 export AutoEnzyme, AutoFiniteDiff, AutoForwardDiff, AutoMooncake, AutoReactant,
     AutoReverseDiff, AutoSparse, AutoSymbolics, AutoTracker, AutoZygote
+export EnzymeWorkspace
 
 include("precompilation.jl")
 
